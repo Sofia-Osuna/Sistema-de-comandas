@@ -1,6 +1,21 @@
+<?php
+require_once __DIR__ . '/../../includes/sesion.php';
+require_once __DIR__ . '/../../includes/csrf.php';
+
+// Si ya hay sesión iniciada, no tiene caso mostrar el login
+if (!empty($_SESSION['usuario'])) {
+    header('Location: dashboard.php');
+    exit;
+}
+
+// Mensaje de error de un intento anterior (se muestra una sola vez)
+$error = $_SESSION['login_error'] ?? null;
+unset($_SESSION['login_error']);
+?>
 <!DOCTYPE html>
 <html lang="es">
 <head>
+    <!-- nuestro login -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Iniciar sesión | Beanora</title>
@@ -68,7 +83,15 @@
                     <h2 class="login-titulo">Bienvenido de Nuevo</h2>
                     <p class="login-subtitulo">Inicia sesión para disfrutar de tu café favorito</p>
 
+                    <?php if ($error): ?>
+                        <!-- Solo aparece cuando el login falla -->
+                        <div class="alert alert-danger py-2 small" role="alert">
+                            <?= htmlspecialchars($error, ENT_QUOTES, 'UTF-8') ?>
+                        </div>
+                    <?php endif; ?>
+
                     <form action="../acciones/login_validar.php" method="POST">
+                        <?= csrf_campo() ?>
 
                         <label for="correo" class="etiqueta">Correo electrónico</label>
                         <div class="campo mb-3">
@@ -102,7 +125,7 @@
 
                     <div class="divisor my-3">O continúa con</div>
 
-                    <button type="button" class="btn-google">
+                    <button type="button" class="btn-google" id="btnGoogle">
                         <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true">
                             <path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9 3.6l6.7-6.7C35.6 2.4 30.2 0 24 0 14.6 0 6.5 5.4 2.6 13.2l7.8 6.1C12.3 13.6 17.7 9.5 24 9.5z"/>
                             <path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.5 5.8c4.4-4.1 7.1-10.1 7.1-17.5z"/>
@@ -133,6 +156,11 @@
         const oculto = campo.type === 'password';
         campo.type = oculto ? 'text' : 'password';
         icono.className = oculto ? 'bi bi-eye-slash' : 'bi bi-eye';
+    });
+
+    // Botón de Google: manda al servidor, que redirige a Google
+    document.getElementById('btnGoogle').addEventListener('click', function () {
+        window.location.href = '../acciones/validar_login.php';
     });
 </script>
 </body>
