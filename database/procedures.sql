@@ -257,3 +257,11 @@ BEGIN
 END $$
 DELIMITER ;
 
+
+-- BUSCAR
+DELIMITER $$
+CREATE PROCEDURE buscar_usuario (IN p_correo VARCHAR(50))   
+BEGIN
+SELECT * FROM usuarios WHERE correo = p_correo;
+END$$
+DELIMITER ;
