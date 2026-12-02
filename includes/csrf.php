@@ -20,3 +20,9 @@ function csrf_validar($token): bool
         && is_string($token)
         && hash_equals($_SESSION['csrf_token'], $token);
 }
+
+function csrf_campo(): string
+{
+    $token = htmlspecialchars(csrf_token(), ENT_QUOTES, 'UTF-8');
+    return '<input type="hidden" name="csrf_token" value="' . $token . '">';
+}

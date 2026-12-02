@@ -1,8 +1,7 @@
-<?php
-require_once __DIR__ . '/../../includes/sesion.php';
+<<?php
 require_once __DIR__ . '/../../includes/csrf.php';
 
-// Si ya hay sesión iniciada, no tiene caso mostrar el login
+// Si ya hay sesión iniciada, redirigir al dashboard
 if (!empty($_SESSION['usuario'])) {
     header('Location: dashboard.php');
     exit;
@@ -90,7 +89,7 @@ unset($_SESSION['login_error']);
                         </div>
                     <?php endif; ?>
 
-                    <form action="../acciones/login_validar.php" method="POST">
+                    <form action="../acciones/validar_login.php" method="POST">
                         <?= csrf_campo() ?>
 
                         <label for="correo" class="etiqueta">Correo electrónico</label>

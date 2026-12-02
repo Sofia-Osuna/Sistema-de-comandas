@@ -1,6 +1,17 @@
 <?php
 // Obtener el nombre del archivo actual para activar el enlace correspondiente en el Sidebar
 $pagina_actual = basename($_SERVER['PHP_SELF']);
+require_once __DIR__ . '/auth.php';
+$usuarioSesion = $_SESSION['usuario'] ?? [];
+$nombreMostrar = $usuarioSesion['nombre_completo']
+    ?? trim(($usuarioSesion['nombres'] ?? '') . ' ' . ($usuarioSesion['apellido_paterno'] ?? ''));
+if ($nombreMostrar === '') {
+    $nombreMostrar = 'ADMIN';
+}
+
+$correoMostrar = $usuarioSesion['correo'] ?? 'admin@beanora.com';
+$fotoDefault   = 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=100&auto=format&fit=crop&q=80';
+$fotoMostrar   = !empty($usuarioSesion['foto']) ? $usuarioSesion['foto'] : $fotoDefault;
 ?>
 
 <!-- 1. NAVBAR SUPERIOR MÓVIL (Solo visible en pantallas medianas y pequeñas: d-lg-none) -->
@@ -179,17 +190,22 @@ $pagina_actual = basename($_SERVER['PHP_SELF']);
         </nav>
     </div>
 
-    <!-- Perfil del usuario al final (HU-02: Cerrar Sesión) -->
-    <div class="sidebar-footer p-3 border-top border-secondary border-opacity-25 d-flex align-items-center justify-content-between">
-        <div class="d-flex align-items-center gap-3">
-            <img src="https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=100&auto=format&fit=crop&q=80" alt="Usuario" class="avatar-usuario rounded-circle">
-            <div class="info-usuario overflow-hidden">
-                <h6 class="mb-0 text-truncate font-weight-bold">ADMIN</h6>
-                <small class="text-white-50 text-truncate d-block">admin@beanora.com</small>
-            </div>
+<!-- Perfil del usuario al final (HU-02: Cerrar Sesión) -->
+<div class="sidebar-footer p-3 border-top border-secondary border-opacity-25 d-flex align-items-center justify-content-between gap-2">
+    <div class="d-flex align-items-center gap-3 min-w-0 flex-grow-1">
+        <img
+            src="<?= htmlspecialchars($fotoMostrar, ENT_QUOTES, 'UTF-8') ?>"
+            alt="<?= htmlspecialchars($nombreMostrar, ENT_QUOTES, 'UTF-8') ?>"
+            referrerpolicy="no-referrer"
+            class="avatar-usuario rounded-circle flex-shrink-0"
+        >
+        <div class="info-usuario overflow-hidden min-w-0">
+            <h6 class="mb-0 text-truncate font-weight-bold"><?= htmlspecialchars($nombreMostrar, ENT_QUOTES, 'UTF-8') ?></h6>
+            <small class="text-white-50 text-truncate d-block"><?= htmlspecialchars($correoMostrar, ENT_QUOTES, 'UTF-8') ?></small>
         </div>
-        <a href="login.php" class="btn-logout" title="Cerrar sesión">
-            <i class="bi bi-box-arrow-right"></i>
-        </a>
     </div>
+    <a href="../acciones/logout.php" class="btn-logout flex-shrink-0" title="Cerrar sesión">
+        <i class="bi bi-box-arrow-right"></i>
+    </a>
+</div>
 </aside>
