@@ -1,31 +1,49 @@
 <?php
-// Cuando exista auth.php, descomentar. Cualquier rol logueado puede entrar (no solo admin):
-// require_once __DIR__ . '/../../includes/auth.php';
-// requerirLogin();
-// $idUsuario = $_SESSION['pk_usuario'];   // OJO: el id sale de la SESIÓN, nunca de $_GET
+require_once __DIR__ . '/../../includes/auth.php';
+require_once __DIR__ . '/../../modelos/Conexion.php';
 
-// Datos de ejemplo del usuario con sesión iniciada
-// (después vendrán de modelos/Usuario.php con PDO; nombres de campo = tabla `usuarios`).
+$idUsuario = (int)($_SESSION['usuario']['id'] ?? 0);
+$conexionObj = new Conexion();
+$pdo = $conexionObj->conectar();
+
+$stmt = $pdo->prepare("SELECT u.*, r.rol
+                       FROM usuarios u
+                       INNER JOIN roles r ON u.fk_rol = r.pk_rol
+                       WHERE u.pk_usuario = :id
+                       LIMIT 1");
+$stmt->execute([':id' => $idUsuario]);
+$fila = $stmt->fetch(PDO::FETCH_ASSOC);
+
+if (!$fila) {
+    header('Location: ../acciones/logout.php');
+    exit;
+}
+
+$ultimoAccesoFormateado = !empty($fila['ultimo_acceso'])
+    ? date('d/m/Y H:i', strtotime((string)$fila['ultimo_acceso']))
+    : 'Primer acceso';
+
 $usuario = [
-    'nombres'          => 'Sofía',
-    'apellido_paterno' => 'Mendoza',
-    'apellido_materno' => 'Ruiz',
-    'correo'           => 'admin@beanora.com',
-    'rol'              => 'Admin',
-    'ultimo_acceso'    => '17/11/2026 22:10',
-    'google_vinculado' => false,
+    'nombres'          => (string)($fila['nombres'] ?? ''),
+    'apellido_paterno' => (string)($fila['apellido_paterno'] ?? ''),
+    'apellido_materno' => (string)($fila['apellido_materno'] ?? ''),
+    'correo'           => (string)($fila['correo'] ?? ''),
+    'rol'              => ucfirst((string)($fila['rol'] ?? 'Usuario')),
+    'ultimo_acceso'    => $ultimoAccesoFormateado,
+    'google_vinculado' => !empty($fila['google_id']),
 ];
 
-// usuarios.password_hash es NULL cuando la persona solo entra con Google.
-// En ese caso no tiene "contraseña actual": solo puede crear una nueva.
-$tienePassword = true;
+$tienePassword = !empty($fila['password_hash']);
 
-// Primera letra de nombre y apellido (preg_match con /u funciona con acentos y no requiere mbstring)
+$mensajeExito = $_SESSION['perfil_exito'] ?? null;
+$mensajeError = $_SESSION['perfil_error'] ?? null;
+unset($_SESSION['perfil_exito'], $_SESSION['perfil_error']);
+
 preg_match('/^./u', $usuario['nombres'], $n1);
 preg_match('/^./u', $usuario['apellido_paterno'], $a1);
-$iniciales = ($n1[0] ?? '') . ($a1[0] ?? '');   // el CSS la pone en mayúsculas
+$iniciales = ($n1[0] ?? '') . ($a1[0] ?? '');
 $nombreCompleto = trim($usuario['nombres'] . ' ' . $usuario['apellido_paterno'] . ' ' . $usuario['apellido_materno']);
-$e = fn($v) => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
+$e = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
 ?>
 <!DOCTYPE html>
 <html lang="es">
@@ -60,11 +78,23 @@ $e = fn($v) => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
             <h1 class="titulo-pagina mb-1">Mi perfil</h1>
             <p class="form-subtitulo mb-4">Actualiza tus datos personales y cambia tu contraseña de acceso.</p>
 
+                            <?php if ($mensajeExito): ?>
+                    <div class="alert alert-success d-flex align-items-center gap-2 mb-4" role="alert">
+                        <i class="bi bi-check-circle-fill"></i>
+                        <div><?= $e($mensajeExito) ?></div>
+                    </div>
+                <?php endif; ?>
+                            
+                <?php if ($mensajeError): ?>
+                    <div class="alert alert-danger d-flex align-items-center gap-2 mb-4" role="alert">
+                        <i class="bi bi-exclamation-triangle-fill"></i>
+                        <div><?= $e($mensajeError) ?></div>
+                    </div>
+                <?php endif; ?>
             <div class="perfil-grid">
 
                 <!-- ============ TARJETA 1: DATOS PERSONALES ============ -->
-                <form id="formPerfil" class="form-card needs-validation" action="#" method="POST" novalidate>
-                    <input type="hidden" name="accion" value="datos">
+                <form id="formPerfil" class="form-card needs-validation" action="../acciones/actualizar_perfil.php" method="POST" novalidate>                    <input type="hidden" name="accion" value="datos">
 
                     <div class="perfil-cabecera">
                         <div class="perfil-avatar" aria-hidden="true"><?= $e($iniciales) ?></div>
@@ -126,7 +156,6 @@ $e = fn($v) => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
                     </section>
 
                     <div class="form-acciones">
-                        <button type="reset" class="btn btn-light" id="btnRestablecer">Restablecer</button>
                         <button type="submit" class="btn btn-principal d-inline-flex align-items-center justify-content-center gap-2">
                             <i class="bi bi-check-lg"></i> Guardar datos
                         </button>
@@ -134,8 +163,7 @@ $e = fn($v) => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
                 </form>
 
                 <!-- ============ TARJETA 2: CAMBIAR CONTRASEÑA ============ -->
-                <form id="formClave" class="form-card needs-validation" action="#" method="POST" novalidate>
-                    <input type="hidden" name="accion" value="clave">
+                <form id="formClave" class="form-card needs-validation" action="../acciones/actualizar_perfil.php" method="POST" novalidate>                    <input type="hidden" name="accion" value="clave">
 
                     <p class="form-aviso" id="avisoClave" role="status">
                         <i class="bi bi-check-circle-fill"></i>
@@ -226,24 +254,26 @@ $e = fn($v) => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
         });
 
         // ================= FORMULARIO DE DATOS =================
-        const formPerfil = $('formPerfil');
-        const textosObligatorios = ['nombres', 'apellido_paterno'].map($);
+  const formPerfil = $('formPerfil');
+const textosObligatorios = ['nombres', 'apellido_paterno'].map($);
 
-        formPerfil.addEventListener('submit', function (e) {
-            e.preventDefault(); // Solo diseño: no envía nada todavía
-            textosObligatorios.forEach(function (c) {
-                c.value = c.value.trim();
-                c.setCustomValidity(c.value === '' ? 'Vacío' : '');
-            });
-            $('apellido_materno').value = $('apellido_materno').value.trim();
-            $('correo').value = $('correo').value.trim();
-            formPerfil.classList.add('was-validated');
-            $('avisoDatos').classList.toggle('visible', formPerfil.checkValidity());
-        });
-        $('btnRestablecer').addEventListener('click', function () {
-            formPerfil.classList.remove('was-validated');
-            $('avisoDatos').classList.remove('visible');
-        });
+formPerfil.addEventListener('submit', function (e) {
+    textosObligatorios.forEach(function (c) {
+        c.value = c.value.trim();
+        c.setCustomValidity(c.value === '' ? 'Vacío' : '');
+    });
+    $('apellido_materno').value = $('apellido_materno').value.trim();
+    $('correo').value = $('correo').value.trim();
+    formPerfil.classList.add('was-validated');
+
+    if (!formPerfil.checkValidity()) {
+        e.preventDefault();
+    }
+});
+
+$('btnRestablecer').addEventListener('click', function () {
+    formPerfil.classList.remove('was-validated');
+});
 
         // ================= FORMULARIO DE CONTRASEÑA =================
         const formClave = $('formClave');
@@ -302,17 +332,12 @@ $e = fn($v) => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
         revisar();
 
         formClave.addEventListener('submit', function (e) {
-            e.preventDefault(); // Solo diseño: no envía nada todavía
-            revisar();
-            formClave.classList.add('was-validated');
-            const ok = formClave.checkValidity();
-            $('avisoClave').classList.toggle('visible', ok);
-            if (ok) { // Por seguridad, se vacían los campos tras un cambio exitoso
-                formClave.reset();
-                formClave.classList.remove('was-validated');
-                revisar();
-            }
-        });
+    revisar();
+    formClave.classList.add('was-validated');
+    if (!formClave.checkValidity()) {
+        e.preventDefault();
+    }
+});
     })();
 </script>
 </body>
