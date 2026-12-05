@@ -634,6 +634,7 @@ body {
 .bn-card.bn-mesa-libre   { border-color: #86e0b5; }
 .bn-card.bn-mesa-ocupada { border-color: #f2d067; }
 .bn-card.bn-mesa-cuenta  { border-color: #f08a9a; }
+.bn-card.bn-mesa-fuera   { border-color: #cfc8bb; border-style: dashed; opacity: .85; }
 
 /* Círculo con el número */
 .bn-mesa-num {
@@ -675,6 +676,7 @@ body {
 .bn-estado-mesa-libre   { background: #d5f5e3; color: #1e7a46; }
 .bn-estado-mesa-ocupada { background: #fdf0c4; color: #8a5a00; }
 .bn-estado-mesa-cuenta  { background: #fde2e4; color: #a4161a; }
+.bn-estado-mesa-fuera   { background: #ece8e1; color: #6b6558; }
 
 /* Puntitos de la leyenda */
 .bn-dot {
@@ -686,6 +688,7 @@ body {
 .bn-dot-libre   { background: #4cbf8b; }
 .bn-dot-ocupada { background: #f2c14e; }
 .bn-dot-cuenta  { background: #e5546a; }
+.bn-dot-fuera   { background: #b7b0a3; }
 
 /* Botón del ojo en verde oscuro */
 .bn-accion.bn-accion-solido {
@@ -693,4 +696,4 @@ body {
     border-color: var(--verde);
     color: #fff;
 }
-.bn-accion.bn-accion-solido:hover { background: var(--verde-hover); }
+.bn-accion.bn-accion-solido:hover { background: var(--verde-hover); }

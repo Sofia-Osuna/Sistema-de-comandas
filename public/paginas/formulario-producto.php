@@ -1,39 +1,50 @@
 <?php
-// Cuando exista auth.php, descomentar:
-// require_once __DIR__ . '/../../includes/auth.php';
-// requerirRol(['admin']);
+require_once __DIR__ . '/../../includes/auth.php';   // sesión iniciada (si no, manda al login)
+requerirRol(['admin']);                              // solo el administrador captura productos
+
+require_once __DIR__ . '/../../includes/csrf.php';
+require_once __DIR__ . '/../../modelos/Producto.php';
 
 $id        = isset($_GET['id']) ? (int) $_GET['id'] : 0;
 $esEdicion = $id > 0;
-
-// Categorías (después vendrán de modelos/Categoria.php: SELECT pk_categoria, categoria ...)
-$categorias = [
-    1 => 'Entradas',
-    2 => 'Bebidas calientes',
-    3 => 'Bebidas frías',
-    4 => 'Postres',
-    5 => 'Panadería',
-];
-
-// Datos de ejemplo (después vendrán de modelos/Producto.php con PDO).
-// Los nombres de los campos son los de la tabla `productos` del diccionario de datos.
-$ejemplos = [
-    1 => ['producto' => 'Latte de Avellana',   'fk_categoria' => 2, 'descripcion' => 'Espresso con leche cremada y jarabe artesanal de avellana.',
-          'precio' => 75.00,  'imagen' => '', 'stock' => 24, 'estado' => 'disponible'],
-    2 => ['producto' => 'Croissant de Almendras', 'fk_categoria' => 5, 'descripcion' => 'Hojaldre de mantequilla relleno de crema frangipane.',
-          'precio' => 85.00,  'imagen' => '', 'stock' => 12, 'estado' => 'disponible'],
-    3 => ['producto' => 'Cold Brew Vainilla Coconut', 'fk_categoria' => 3, 'descripcion' => 'Extracción en frío por 16 horas con leche de coco.',
-          'precio' => 90.00,  'imagen' => '', 'stock' => 0,  'estado' => 'agotado'],
-];
 
 // Valores por defecto para "Nuevo producto"
 $producto = [
     'producto' => '', 'fk_categoria' => 0, 'descripcion' => '',
     'precio' => '', 'imagen' => '', 'stock' => 0, 'estado' => 'disponible',
 ];
-if ($esEdicion && isset($ejemplos[$id])) {
-    $producto = $ejemplos[$id];
+$categorias   = [];   // pk_categoria => nombre
+$errorCarga   = '';
+
+try {
+    foreach (Producto::categorias() as $c) {
+        $categorias[(int) $c['pk_categoria']] = $c['categoria'];
+    }
+    if ($esEdicion) {
+        $encontrado = Producto::obtener($id);
+        if ($encontrado === null) {
+            $_SESSION['flash_menu'] = ['tipo' => 'aviso', 'msg' => 'El producto que intentas editar no existe.'];
+            header('Location: menu.php');
+            exit;
+        }
+        $producto = array_merge($producto, $encontrado);
+        $producto['imagen'] = (string) $producto['imagen'];
+    }
+} catch (Throwable $ex) {
+    error_log('[Beanora] formulario-producto: ' . $ex->getMessage());
+    $errorCarga = 'No se pudo conectar con la base de datos. Intenta de nuevo en unos minutos.';
 }
+
+// Si el servidor rechazó el envío anterior, se reponen los datos escritos y se muestran los errores
+$errores = [];
+$errorGeneral = '';
+if (isset($_SESSION['producto_form']) && (int) ($_SESSION['producto_form']['id'] ?? -1) === $id) {
+    $rebote       = $_SESSION['producto_form'];
+    $errores      = $rebote['errores'] ?? [];
+    $errorGeneral = $rebote['general'] ?? '';
+    $producto     = array_merge($producto, $rebote['old'] ?? []);
+}
+unset($_SESSION['producto_form']);
 
 // Las fotos se guardan en public/assets/img/platillos/ (campo productos.imagen = solo el nombre del archivo)
 $rutaImagenes = '../assets/img/platillos/';
@@ -78,15 +89,18 @@ $e = fn($v) => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
                 <?= $esEdicion ? 'Actualiza la información, el precio y la disponibilidad de este producto.' : 'Registra un platillo o bebida para el catálogo del menú.' ?>
             </p>
 
-            <!-- Formulario (solo diseño: todavía no envía nada) -->
-            <form id="formProducto" class="form-card needs-validation" action="#" method="POST" enctype="multipart/form-data" novalidate>
+            <?php if ($errorCarga): ?>
+                <div class="alert alert-danger" role="alert"><?= $e($errorCarga) ?></div>
+            <?php endif; ?>
+
+            <form id="formProducto" class="form-card needs-validation" action="../acciones/producto_guardar.php" method="POST" enctype="multipart/form-data" novalidate>
+                <?= csrf_campo() ?>
                 <input type="hidden" name="id" value="<?= $id ?>">
                 <input type="hidden" name="quitar_imagen" id="quitarImagen" value="0">
 
-                <p class="form-aviso" id="avisoOk" role="status">
-                    <i class="bi bi-check-circle-fill"></i>
-                    Formulario válido. (Modo diseño: todavía no se guarda en la base de datos.)
-                </p>
+                <?php if ($errorGeneral): ?>
+                    <div class="alert alert-danger rounded-0 mb-0" role="alert"><?= $e($errorGeneral) ?></div>
+                <?php endif; ?>
 
                 <div class="form-cuerpo">
 
@@ -98,29 +112,32 @@ $e = fn($v) => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
 
                             <div class="mb-3">
                                 <label for="producto" class="form-etiqueta">Nombre</label>
-                                <input type="text" class="form-control" id="producto" name="producto"
+                                <input type="text" class="form-control<?= isset($errores['producto']) ? ' is-invalid' : '' ?>" id="producto" name="producto"
                                        value="<?= $e($producto['producto']) ?>"
                                        placeholder="Ej. Cappuccino de vainilla" maxlength="50"
                                        autocomplete="off" required>
-                                <div class="invalid-feedback">Escribe el nombre del producto.</div>
+                                <div class="invalid-feedback"><?= $e($errores['producto'] ?? 'Escribe el nombre del producto.') ?></div>
                             </div>
 
                             <div class="mb-3">
                                 <label for="fk_categoria" class="form-etiqueta">Categoría</label>
-                                <select class="form-select" id="fk_categoria" name="fk_categoria" required>
+                                <select class="form-select<?= isset($errores['fk_categoria']) ? ' is-invalid' : '' ?>" id="fk_categoria" name="fk_categoria" required>
                                     <option value="">Selecciona una categoría...</option>
                                     <?php foreach ($categorias as $pk => $nombre): ?>
                                         <option value="<?= $pk ?>" <?= (int) $producto['fk_categoria'] === $pk ? 'selected' : '' ?>><?= $e($nombre) ?></option>
                                     <?php endforeach; ?>
                                 </select>
-                                <div class="invalid-feedback">Selecciona una categoría.</div>
+                                <div class="invalid-feedback"><?= $e($errores['fk_categoria'] ?? 'Selecciona una categoría.') ?></div>
                                 <div class="form-ayuda">¿No está la que necesitas? <a href="formulario-categoria.php">Crear categoría</a></div>
                             </div>
 
                             <div class="mb-3">
                                 <label for="descripcion" class="form-etiqueta">Descripción <span class="text-lowercase fw-normal text-muted">(opcional)</span></label>
-                                <textarea class="form-control" id="descripcion" name="descripcion" rows="3"
+                                <textarea class="form-control<?= isset($errores['descripcion']) ? ' is-invalid' : '' ?>" id="descripcion" name="descripcion" rows="3"
                                           maxlength="255" placeholder="Describe brevemente el platillo o la bebida..."><?= $e($producto['descripcion']) ?></textarea>
+                                <?php if (isset($errores['descripcion'])): ?>
+                                    <div class="invalid-feedback d-block"><?= $e($errores['descripcion']) ?></div>
+                                <?php endif; ?>
                                 <div class="d-flex justify-content-end">
                                     <div class="form-ayuda text-nowrap"><span id="contadorDesc">0</span>/255</div>
                                 </div>
@@ -130,11 +147,11 @@ $e = fn($v) => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
                                 <label for="precio" class="form-etiqueta">Precio de venta (MXN)</label>
                                 <div class="campo-prefijo">
                                     <span>$</span>
-                                    <input type="number" class="form-control" id="precio" name="precio"
+                                    <input type="number" class="form-control<?= isset($errores['precio']) ? ' is-invalid' : '' ?>" id="precio" name="precio"
                                            value="<?= $producto['precio'] === '' ? '' : $e(number_format((float) $producto['precio'], 2, '.', '')) ?>"
                                            min="0.01" max="9999.99" step="0.01" inputmode="decimal"
                                            placeholder="0.00" required>
-                                    <div class="invalid-feedback">Ingresa un precio entre $0.01 y $9,999.99.</div>
+                                    <div class="invalid-feedback"><?= $e($errores['precio'] ?? 'Ingresa un precio entre $0.01 y $9,999.99.') ?></div>
                                 </div>
                             </div>
                         </section>
@@ -165,7 +182,7 @@ $e = fn($v) => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
                                 </button>
                             </div>
                             <div class="form-ayuda">JPG, PNG o WEBP. Máximo 2 MB.</div>
-                            <div class="form-error" id="errorImagen" role="alert"></div>
+                            <div class="form-error<?= isset($errores['imagen']) ? ' visible' : '' ?>" id="errorImagen" role="alert"><?= $e($errores['imagen'] ?? '') ?></div>
                         </section>
 
                         <section class="form-seccion">
@@ -173,10 +190,10 @@ $e = fn($v) => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
 
                             <div class="mb-3">
                                 <label for="stock" class="form-etiqueta">Stock (existencias)</label>
-                                <input type="number" class="form-control" id="stock" name="stock"
-                                       value="<?= (int) $producto['stock'] ?>" min="0" max="9999" step="1"
+                                <input type="number" class="form-control<?= isset($errores['stock']) ? ' is-invalid' : '' ?>" id="stock" name="stock"
+                                       value="<?= $e($producto['stock']) ?>" min="0" max="9999" step="1"
                                        inputmode="numeric" required>
-                                <div class="invalid-feedback">Ingresa un número entero de 0 a 9,999.</div>
+                                <div class="invalid-feedback"><?= $e($errores['stock'] ?? 'Ingresa un número entero de 0 a 9,999.') ?></div>
                                 <div class="form-ayuda">Con stock en 0 el producto se marca como agotado.</div>
                             </div>
 
@@ -223,6 +240,7 @@ $e = fn($v) => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
         const TIPOS = ['image/jpeg', 'image/png', 'image/webp'];
         const MAX_BYTES = 2 * 1024 * 1024;
         let urlTemporal = null;
+        let errorImgJS = false; // true si el navegador rechazó la imagen (formato o peso)
 
         // ----- Contador de la descripción (VARCHAR(255)) -----
         function contarDesc() { $('contadorDesc').textContent = desc.value.length; }
@@ -246,6 +264,7 @@ $e = fn($v) => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
 
         // ----- Imagen: validar tipo/tamaño y mostrar vista previa -----
         function mostrarError(msg) {
+            errorImgJS = !!msg;
             errorImg.textContent = msg || '';
             errorImg.classList.toggle('visible', !!msg);
         }
@@ -293,10 +312,12 @@ $e = fn($v) => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
             btnQuitar.classList.add('d-none');
         });
 
-        // ----- Envío (solo diseño) -----
-        form.addEventListener('submit', function (e) {
-            e.preventDefault(); // Solo diseño: no envía nada todavía
+        // ----- Quitar el rojo del servidor en cuanto la persona corrige el campo -----
+        form.addEventListener('input', function (e) { e.target.classList.remove('is-invalid'); });
+        form.addEventListener('change', function (e) { e.target.classList.remove('is-invalid'); });
 
+        // ----- Envío: se valida en el navegador y, si todo está bien, se manda al servidor -----
+        form.addEventListener('submit', function (e) {
             // Evita nombres hechos solo de espacios
             nombre.value = nombre.value.trim();
             nombre.setCustomValidity(nombre.value === '' ? 'Vacío' : '');
@@ -304,8 +325,16 @@ $e = fn($v) => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
             contarDesc();
 
             form.classList.add('was-validated');
-            $('avisoOk').classList.toggle('visible', form.checkValidity() && !errorImg.classList.contains('visible'));
+            if (!form.checkValidity() || errorImgJS) {
+                e.preventDefault();
+                return;
+            }
+            // Evita doble clic (dos productos duplicados)
+            form.querySelector('button[type="submit"]').disabled = true;
         });
+        // Si la persona regresa con "atrás", el botón vuelve a estar activo
+        window.addEventListener('pageshow', function () { form.querySelector('button[type="submit"]').disabled = false; });
+
     })();
 </script>
 </body>
