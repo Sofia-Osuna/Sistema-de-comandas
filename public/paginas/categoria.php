@@ -215,10 +215,12 @@ if (is_array($flash)) {
                 <p class="text-secondary mb-4">
                     Se quitará <strong id="eliminarNombre"></strong> del menú. Esta acción no se puede deshacer.
                 </p>
-                <div class="d-flex gap-2 justify-content-center">
+                <form method="POST" action="../acciones/categoria-eliminar.php" id="formEliminar" class="d-flex gap-2 justify-content-center">
+                    <?= csrf_campo() ?>
+                    <input type="hidden" name="id" id="eliminarId" value="">
                     <button type="button" class="btn btn-light cat-btn" data-bs-dismiss="modal">Cancelar</button>
-                    <button type="button" class="btn btn-peligro cat-btn" id="btnConfirmarEliminar">Eliminar</button>
-                </div>
+                    <button type="submit" class="btn btn-peligro cat-btn" id="btnConfirmarEliminar">Eliminar</button>
+                </form>
             </div>
         </div>
     </div>
@@ -234,7 +236,6 @@ if (is_array($flash)) {
         const sinTexto   = document.getElementById('sinTexto');
         const modalEl    = document.getElementById('modalEliminar');
         const nombreEl   = document.getElementById('eliminarNombre');
-        const btnConfirm = document.getElementById('btnConfirmarEliminar');
 
         if (!buscador) return; // no hay categorías: no hay nada que filtrar
 
@@ -292,20 +293,9 @@ if (is_array($flash)) {
             if (!btn || btn.disabled) return;
 
             idPorEliminar = btn.dataset.id;
+            document.getElementById('eliminarId').value = btn.dataset.id;
             nombreEl.textContent = btn.dataset.nombre;
             bootstrap.Modal.getOrCreateInstance(modalEl).show();
-        });
-
-        /* ---------- Confirmar (solo diseño: quita la fila de la pantalla) ----------
-           Cuando haya backend: aquí va un fetch POST a public/acciones/eliminar-categoria.php
-           y solo se quita del DOM si la respuesta es correcta. */
-        btnConfirm.addEventListener('click', function () {
-            document.querySelectorAll('.item-categoria[data-id="' + idPorEliminar + '"]')
-                .forEach(el => el.remove());
-
-            bootstrap.Modal.getInstance(modalEl).hide();
-            idPorEliminar = null;
-            actualizar();
         });
 
         actualizar();

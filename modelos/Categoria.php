@@ -123,6 +123,63 @@ class Categoria
         }
     }
 
+
+    /** Cuántos productos (activos o dados de baja) usan esta categoría. */
+    public function contarProductos(int $id): int
+    {
+        $stmt = $this->conn->prepare("SELECT COUNT(*) FROM productos WHERE fk_categoria = :id");
+        $stmt->bindValue(':id', $id, PDO::PARAM_INT);
+        $stmt->execute();
+        $total = (int) $stmt->fetchColumn();
+        $stmt->closeCursor();
+
+        return $total;
+    }
+
+    /**
+     * Elimina la categoría (DELETE real, la tabla no tiene baja lógica).
+     * productos.fk_categoria no tiene ON DELETE, así que MySQL RECHAZA el borrado
+     * si queda algún producto (incluidos los dados de baja, estatus '0').
+     */
+    public function eliminar(int $id, int $idUsuario, string $ip): array
+    {
+        $actual = $this->obtener($id);
+        if ($actual === null) {
+            return ['ok' => false, 'mensaje' => 'La categoría no existe o ya fue eliminada.'];
+        }
+
+        // Aviso amable antes de que lo detenga la llave foránea
+        $productos = $this->contarProductos($id);
+        if ($productos > 0) {
+            return [
+                'ok' => false,
+                'mensaje' => "No se puede eliminar \"{$actual['categoria']}\": tiene $productos "
+                           . ($productos === 1 ? 'producto asignado' : 'productos asignados')
+                           . '. Reasígnalos a otra categoría primero.',
+            ];
+        }
+
+        try {
+            $this->conn->beginTransaction();
+
+            $stmt = $this->conn->prepare("DELETE FROM categorias WHERE pk_categoria = :id");
+            $stmt->bindValue(':id', $id, PDO::PARAM_INT);
+            $stmt->execute();
+
+            if ($stmt->rowCount() === 0) {          // otra persona la borró justo antes
+                $this->conn->rollBack();
+                return ['ok' => false, 'mensaje' => 'La categoría no existe o ya fue eliminada.'];
+            }
+
+            $this->registrarBitacora($idUsuario, 'categoria_eliminar', "Baja de categoría: {$actual['categoria']} (id $id)", $ip);
+
+            $this->conn->commit();
+            return ['ok' => true, 'mensaje' => "Categoría \"{$actual['categoria']}\" eliminada correctamente."];
+        } catch (PDOException $e) {
+            return $this->manejarError($e);
+        }
+    }
+
     // ---------------------------------------------------------------
 
     private function registrarBitacora(int $idUsuario, string $accion, string $detalle, string $ip): void
@@ -147,6 +204,11 @@ class Categoria
         // 1062 = entrada duplicada (UNIQUE de categoria)
         if (isset($e->errorInfo[1]) && (int) $e->errorInfo[1] === 1062) {
             return ['ok' => false, 'mensaje' => 'Ya existe una categoría con ese nombre.'];
+        }
+
+        // 1451 = no se puede borrar: otra tabla (productos) todavía la usa
+        if (isset($e->errorInfo[1]) && (int) $e->errorInfo[1] === 1451) {
+            return ['ok' => false, 'mensaje' => 'No se puede eliminar la categoría porque tiene productos asignados.'];
         }
 
         // el detalle técnico va al log del servidor, no al usuario

@@ -1,46 +1,107 @@
 <?php
-// Cuando exista auth.php, descomentar:
-// require_once __DIR__ . '/../../includes/auth.php';
-// requerirRol(['admin', 'mesero']);
+/**
+ * Formulario de pedido (nuevo / editar)
+ *   formulario-pedidos.php            -> nuevo pedido
+ *   formulario-pedidos.php?id=5       -> editar el pedido con pk_pedido = 5
+ *   formulario-pedidos.php?mesa=3     -> nuevo pedido con la mesa 3 ya elegida
+ * Envía el pedido con fetch a public/acciones/pedido-guardar.php
+ */
+require_once __DIR__ . '/../../includes/csrf.php';   // inicia la sesión
 
-// ---------- Datos de ejemplo (después vendrán de los modelos con PDO) ----------
-// mesas: solo 'libre' y 'ocupada' con estatus '1' pueden recibir pedidos
-$mesas = [
-    ['id' => 1, 'cod' => 'M-01', 'estado' => 'libre',            'estatus' => '1'],
-    ['id' => 2, 'cod' => 'M-02', 'estado' => 'ocupada',          'estatus' => '1'],
-    ['id' => 3, 'cod' => 'M-03', 'estado' => 'libre',            'estatus' => '1'],
-    ['id' => 4, 'cod' => 'M-04', 'estado' => 'ocupada',          'estatus' => '1'],
-    ['id' => 5, 'cod' => 'M-05', 'estado' => 'esperando_cuenta', 'estatus' => '1'],
-    ['id' => 6, 'cod' => 'M-06', 'estado' => 'libre',            'estatus' => '0'], // fuera de servicio
-];
-
-// usuarios con rol mesero
-$meseros = [
-    ['id' => 2, 'nombre' => 'Carlos Morales'],
-    ['id' => 3, 'nombre' => 'Ana Ruiz'],
-    ['id' => 6, 'nombre' => 'Luis Gómez'],
-];
-
-$categorias = ['Café', 'Repostería', 'Desayunos', 'Bebidas Frías'];
-
-// productos activos; 'estado' = disponible | agotado
-$productos = [
-    ['id' => 1,  'nombre' => 'Latte de Avellana',          'categoria' => 'Café',          'precio' => 75.00,  'estado' => 'disponible'],
-    ['id' => 2,  'nombre' => 'Cappuccino',                 'categoria' => 'Café',          'precio' => 65.00,  'estado' => 'disponible'],
-    ['id' => 3,  'nombre' => 'Espresso Doble',             'categoria' => 'Café',          'precio' => 55.00,  'estado' => 'disponible'],
-    ['id' => 4,  'nombre' => 'Flat White',                 'categoria' => 'Café',          'precio' => 70.00,  'estado' => 'disponible'],
-    ['id' => 5,  'nombre' => 'Croissant de Almendras',     'categoria' => 'Repostería',    'precio' => 85.00,  'estado' => 'disponible'],
-    ['id' => 6,  'nombre' => 'Cheesecake de Frutos Rojos', 'categoria' => 'Repostería',    'precio' => 110.00, 'estado' => 'disponible'],
-    ['id' => 7,  'nombre' => 'Panini Pavo & Queso Brie',   'categoria' => 'Desayunos',     'precio' => 190.00, 'estado' => 'disponible'],
-    ['id' => 8,  'nombre' => 'Omelette de Champiñones',    'categoria' => 'Desayunos',     'precio' => 140.00, 'estado' => 'disponible'],
-    ['id' => 9,  'nombre' => 'Cold Brew Vainilla Coconut', 'categoria' => 'Bebidas Frías', 'precio' => 90.00,  'estado' => 'agotado'],
-    ['id' => 10, 'nombre' => 'Jugo de Naranja',            'categoria' => 'Bebidas Frías', 'precio' => 60.00,  'estado' => 'disponible'],
-];
-
-$codSiguiente = 'P-0013'; // solo de referencia: lo genera el backend
-$mesaInicial  = isset($_GET['mesa']) ? (int) $_GET['mesa'] : 0; // pk_mesa, por si vienes desde el tablero de mesas
+// El login guarda $_SESSION['usuario'] = ['id' => ..., 'rol' => ..., ...]
+if (empty($_SESSION['usuario']['id'])) {
+    header('Location: login.php');
+    exit;
+}
+$idUsuario = (int) $_SESSION['usuario']['id'];
+$rol       = (string) ($_SESSION['usuario']['rol'] ?? '');
+if (!in_array($rol, ['admin', 'mesero'], true)) {
+    http_response_code(403);
+    exit('Acceso denegado.');
+}
 
 $json_flags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE;
+
+$idEdicion   = isset($_GET['id']) ? (int) $_GET['id'] : 0;
+$esEdicion   = $idEdicion > 0;
+$mesaInicial = isset($_GET['mesa']) ? (int) $_GET['mesa'] : 0;   // pk_mesa, por si vienes del tablero de mesas
+$meseroInicial = $rol === 'mesero' ? $idUsuario : 0;
+
+$mesas = $meseros = $productos = $categorias = [];
+$pendientes = $bloqueadas = [];       // renglones del pedido que se edita
+$codSiguiente = 'PED-???';
+$errorGlobal  = '';
+
+try {
+    require_once __DIR__ . '/../../modelos/Conexion.php';
+    require_once __DIR__ . '/../../modelos/Pedido.php';
+    $modelo = new Pedido((new Conexion())->conectar());
+
+    if ($esEdicion) {
+        $pedido = $modelo->obtener($idEdicion);
+        $mensaje = null;
+        if ($pedido === null) {
+            $mensaje = 'El pedido que buscas no existe.';
+        } elseif ($pedido['estado'] !== 'abierto') {
+            $mensaje = 'Solo se pueden editar pedidos abiertos.';
+        } elseif ($rol === 'mesero' && (int) $pedido['fk_usuario'] !== $idUsuario) {
+            $mensaje = 'Solo puedes editar tus propios pedidos.';
+        }
+        if ($mensaje !== null) {
+            $_SESSION['flash_pedidos'] = ['ok' => false, 'mensaje' => $mensaje];
+            header('Location: pedidos.php');
+            exit;
+        }
+        $codSiguiente  = $pedido['cod_pedido'];
+        $mesaInicial   = (int) $pedido['fk_mesa'];
+        $meseroInicial = (int) $pedido['fk_usuario'];
+
+        // pendientes = se pueden cambiar; bloqueadas = cocina ya las empezó (solo lectura)
+        $juntos = [];
+        foreach ($pedido['renglones'] as $r) {
+            if ($r['estatus'] === 'cancelado') {
+                continue;
+            }
+            if ($r['estatus'] === 'pendiente') {
+                $k = (int) $r['fk_producto'];
+                if (isset($juntos[$k])) {
+                    $juntos[$k]['cantidad'] += (int) $r['cantidad'];
+                } else {
+                    $juntos[$k] = ['id' => $k, 'nombre' => $r['producto'], 'precio' => (float) $r['precio_unitario'],
+                                   'cantidad' => (int) $r['cantidad'], 'notas' => (string) ($r['notas'] ?? '')];
+                }
+            } else {
+                $bloqueadas[] = ['nombre' => $r['producto'], 'precio' => (float) $r['precio_unitario'],
+                                 'cantidad' => (int) $r['cantidad'], 'estatus' => $r['estatus']];
+            }
+        }
+        $pendientes = array_values($juntos);
+    } else {
+        $codSiguiente = $modelo->siguienteCodigo();
+    }
+
+    $mesas = array_map(fn($m) => ['id' => (int) $m['id'], 'cod' => $m['cod'], 'estado' => $m['estado'], 'estatus' => $m['estatus']],
+                       $modelo->listarMesas());
+
+    // Un mesero solo puede tomar pedidos a su nombre
+    $meseros = array_map(fn($u) => ['id' => (int) $u['id'], 'nombre' => $u['nombre']], $modelo->listarMeseros());
+    if ($rol === 'mesero') {
+        $meseros = array_values(array_filter($meseros, fn($u) => $u['id'] === $idUsuario));
+    }
+    // El mesero del pedido que se edita siempre debe poder verse aunque ya no esté activo
+    if ($meseroInicial > 0 && !in_array($meseroInicial, array_column($meseros, 'id'), true)) {
+        $meseros[] = ['id' => $meseroInicial, 'nombre' => $modelo->nombreUsuario($meseroInicial) ?? ('Usuario ' . $meseroInicial)];
+    }
+
+    $productos  = $modelo->listarProductos();
+    $categorias = array_values(array_unique(array_column($productos, 'categoria')));
+} catch (Throwable $e) {
+    error_log('[formulario-pedidos] ' . $e->getMessage());
+    $errorGlobal = 'No se pudo conectar con la base de datos.';
+}
+
+$totalBloqueadas = array_sum(array_map(fn($b) => $b['precio'] * $b['cantidad'], $bloqueadas));
+$titulo = $esEdicion ? 'Editar Pedido' : 'Nuevo Pedido';
 
 $etiquetaEstado = ['libre' => 'Libre', 'ocupada' => 'Ocupada', 'esperando_cuenta' => 'Esperando cuenta'];
 ?>
@@ -49,7 +110,7 @@ $etiquetaEstado = ['libre' => 'Libre', 'ocupada' => 'Ocupada', 'esperando_cuenta
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Nuevo Pedido | Beanora</title>
+    <title><?= $titulo ?> | Beanora</title>
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -73,8 +134,16 @@ $etiquetaEstado = ['libre' => 'Libre', 'ocupada' => 'Ocupada', 'esperando_cuenta
             <a href="pedidos.php" class="volver d-inline-flex align-items-center gap-2 mb-2">
                 <i class="bi bi-arrow-left"></i> Volver a pedidos
             </a>
-            <h1 class="titulo-pagina mb-1">Nuevo Pedido</h1>
-            <p class="form-subtitulo mb-4">Elige la mesa, agrega los productos y envía la comanda a cocina.</p>
+            <h1 class="titulo-pagina mb-1"><?= $titulo ?></h1>
+            <p class="form-subtitulo mb-4">
+                <?= $esEdicion
+                    ? 'Cambia la mesa, el mesero o los productos que cocina todavía no empieza.'
+                    : 'Elige la mesa, agrega los productos y envía la comanda a cocina.' ?>
+            </p>
+
+            <?php if ($errorGlobal): ?>
+                <div class="alert alert-danger" role="alert"><?= htmlspecialchars($errorGlobal, ENT_QUOTES, 'UTF-8') ?></div>
+            <?php endif; ?>
 
             <form id="formPedido" novalidate>
                 <div class="pedido-layout">
@@ -92,7 +161,7 @@ $etiquetaEstado = ['libre' => 'Libre', 'ocupada' => 'Ocupada', 'esperando_cuenta
                                         <select id="mesa" class="form-select form-control" required>
                                             <option value="">Selecciona una mesa</option>
                                             <?php foreach ($mesas as $m):
-                                                $libre = $m['estatus'] === '1' && in_array($m['estado'], ['libre', 'ocupada'], true);
+                                                $libre = $m['estatus'] === '1' && (in_array($m['estado'], ['libre', 'ocupada'], true) || ($esEdicion && $m['id'] === $mesaInicial));
                                                 $motivo = $m['estatus'] === '0' ? 'Fuera de servicio' : $etiquetaEstado[$m['estado']];
                                             ?>
                                                 <option value="<?= (int) $m['id'] ?>"
@@ -109,7 +178,7 @@ $etiquetaEstado = ['libre' => 'Libre', 'ocupada' => 'Ocupada', 'esperando_cuenta
                                         <select id="mesero" class="form-select form-control" required>
                                             <option value="">Selecciona un mesero</option>
                                             <?php foreach ($meseros as $u): ?>
-                                                <option value="<?= (int) $u['id'] ?>"><?= htmlspecialchars($u['nombre']) ?></option>
+                                                <option value="<?= (int) $u['id'] ?>" <?= $meseroInicial === $u['id'] ? 'selected' : '' ?>><?= htmlspecialchars($u['nombre']) ?></option>
                                             <?php endforeach; ?>
                                         </select>
                                         <div class="invalid-feedback">Selecciona quién toma el pedido.</div>
@@ -162,6 +231,7 @@ $etiquetaEstado = ['libre' => 'Libre', 'ocupada' => 'Ocupada', 'esperando_cuenta
                                 <i class="bi bi-receipt fs-2 d-block mb-1"></i>
                                 Aún no agregas productos.
                             </div>
+                            <div id="ticketBloqueadas"></div>
                             <div id="ticketLineas"></div>
                             <div class="small text-danger mt-2 d-none" id="errLineas">Agrega al menos un producto.</div>
                         </div>
@@ -177,7 +247,7 @@ $etiquetaEstado = ['libre' => 'Libre', 'ocupada' => 'Ocupada', 'esperando_cuenta
                         <div class="form-acciones">
                             <a href="pedidos.php" class="btn btn-light">Cancelar</a>
                             <button type="submit" class="btn btn-principal d-inline-flex align-items-center justify-content-center gap-2">
-                                <i class="bi bi-send-fill"></i> Enviar a cocina
+                                <i class="bi bi-send-fill"></i> <?= $esEdicion ? 'Guardar cambios' : 'Enviar a cocina' ?>
                             </button>
                         </div>
                     </aside>
@@ -214,7 +284,15 @@ $etiquetaEstado = ['libre' => 'Libre', 'ocupada' => 'Ocupada', 'esperando_cuenta
     const dinero = n => n.toLocaleString('es-MX', { style: 'currency', currency: 'MXN' });
     const normaliza = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 
+    const CSRF_TOKEN = <?= json_encode(csrf_token(), $json_flags) ?>;
+    const ID_EDICION = <?= (int) $idEdicion ?>;                       // 0 = pedido nuevo
+    const PENDIENTES = <?= json_encode($pendientes, $json_flags) ?>;  // renglones editables (pendiente)
+    const BLOQUEADAS = <?= json_encode($bloqueadas, $json_flags) ?>;  // cocina ya los empezó: solo lectura
+    const TOTAL_BLOQUEADAS = <?= json_encode((float) $totalBloqueadas) ?>;
+    const PIEZAS_BLOQUEADAS = BLOQUEADAS.reduce((s, b) => s + b.cantidad, 0);
+
     const carrito = new Map(); // id producto -> { id, nombre, precio, cantidad, notas }
+    PENDIENTES.forEach(l => carrito.set(l.id, { id: l.id, nombre: l.nombre, precio: l.precio, cantidad: l.cantidad, notas: l.notas }));
     let categoriaActiva = 'todos';
 
     /* ---------- Catálogo ---------- */
@@ -266,7 +344,19 @@ $etiquetaEstado = ['libre' => 'Libre', 'ocupada' => 'Ocupada', 'esperando_cuenta
     /* ---------- Resumen del pedido ---------- */
     function renderTicket() {
         const lineas = Array.from(carrito.values());
-        $('ticketVacio').classList.toggle('d-none', lineas.length > 0);
+        $('ticketVacio').classList.toggle('d-none', lineas.length > 0 || BLOQUEADAS.length > 0);
+
+        $('ticketBloqueadas').innerHTML = BLOQUEADAS.length
+            ? '<div class="small text-secondary mb-2"><i class="bi bi-lock-fill me-1"></i>Cocina ya empezó estos productos y no se pueden cambiar:</div>' +
+              BLOQUEADAS.map(b =>
+                '<div class="linea">' +
+                    '<div class="d-flex justify-content-between gap-2">' +
+                        '<span class="linea-nombre">' + b.cantidad + '× ' + esc(b.nombre) +
+                            ' <span class="text-secondary small">(' + esc(b.estatus) + ')</span></span>' +
+                        '<span class="linea-sub">' + dinero(b.precio * b.cantidad) + '</span>' +
+                    '</div>' +
+                '</div>').join('')
+            : '';
 
         $('ticketLineas').innerHTML = lineas.map(l =>
             '<div class="linea" data-id="' + l.id + '">' +
@@ -287,8 +377,8 @@ $etiquetaEstado = ['libre' => 'Libre', 'ocupada' => 'Ocupada', 'esperando_cuenta
                        ' placeholder="Notas (ej. sin cebolla)" value="' + esc(l.notas) + '" autocomplete="off">' +
             '</div>').join('');
 
-        const total = lineas.reduce((s, l) => s + l.precio * l.cantidad, 0);
-        const piezas = lineas.reduce((s, l) => s + l.cantidad, 0);
+        const total = lineas.reduce((s, l) => s + l.precio * l.cantidad, 0) + TOTAL_BLOQUEADAS;
+        const piezas = lineas.reduce((s, l) => s + l.cantidad, 0) + PIEZAS_BLOQUEADAS;
         $('total').textContent = dinero(total);
         $('barraTotal').textContent = dinero(total);
         $('barraCantidad').textContent = piezas + (piezas === 1 ? ' producto' : ' productos');
@@ -322,7 +412,7 @@ $etiquetaEstado = ['libre' => 'Libre', 'ocupada' => 'Ocupada', 'esperando_cuenta
 
         const okMesa   = $('mesa').value !== '';
         const okMesero = $('mesero').value !== '';
-        const okLineas = carrito.size > 0;
+        const okLineas = carrito.size > 0 || BLOQUEADAS.length > 0;
 
         $('mesa').classList.toggle('is-invalid', !okMesa);
         $('mesero').classList.toggle('is-invalid', !okMesero);
@@ -333,28 +423,43 @@ $etiquetaEstado = ['libre' => 'Libre', 'ocupada' => 'Ocupada', 'esperando_cuenta
             return;
         }
 
-        /* Cuando haya backend: fetch POST a public/acciones/crear-pedido.php con
-           { fk_mesa, fk_usuario, detalles: [{ fk_producto, cantidad, notas }] }.
-           El servidor debe tomar el precio de la BD (precio_unitario), calcular el total,
-           generar cod_pedido y pasar la mesa a 'ocupada' si estaba libre. */
         const payload = {
+            csrf_token: CSRF_TOKEN,
+            id: ID_EDICION,
             fk_mesa: Number($('mesa').value),
             fk_usuario: Number($('mesero').value),
             detalles: Array.from(carrito.values()).map(l => ({ fk_producto: l.id, cantidad: l.cantidad, notas: l.notas.trim() }))
         };
-        console.log('Pedido a enviar:', payload);
 
-        aviso('Pedido enviado a cocina.');
-        carrito.clear();
-        this.reset();
-        renderTicket();
-        renderProductos();
+        // El servidor vuelve a validar todo y toma los precios de la base de datos
+        const boton = this.querySelector('button[type="submit"]');
+        boton.disabled = true;
+
+        fetch('../acciones/pedido-guardar.php', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        })
+        .then(r => r.json().catch(() => ({ ok: false, mensaje: 'Respuesta no válida del servidor.' })))
+        .then(res => {
+            if (res.ok) {
+                window.location.href = 'pedidos.php';     // el aviso de éxito llega por la sesión (flash)
+                return;
+            }
+            aviso(res.mensaje || 'No se pudo guardar el pedido.', true);
+            boton.disabled = false;
+        })
+        .catch(() => {
+            aviso('No se pudo conectar con el servidor.', true);
+            boton.disabled = false;
+        });
     });
 
-    function aviso(texto) {
+    function aviso(texto, esError) {
         const t = document.createElement('div');
         t.className = 'ped-toast';
-        t.innerHTML = '<i class="bi bi-check-circle-fill"></i><span>' + esc(texto) + '</span>';
+        if (esError) t.style.background = '#a4161a';
+        t.innerHTML = '<i class="bi ' + (esError ? 'bi-exclamation-triangle-fill' : 'bi-check-circle-fill') + '"></i><span>' + esc(texto) + '</span>';
         $('avisos').appendChild(t);
         setTimeout(() => { t.classList.add('saliendo'); setTimeout(() => t.remove(), 300); }, 3200);
     }
