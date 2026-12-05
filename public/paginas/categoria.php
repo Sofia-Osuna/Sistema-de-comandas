@@ -1,17 +1,44 @@
 <?php
-// Cuando exista auth.php, descomentar:
-// require_once __DIR__ . '/../../includes/auth.php';
-// requerirRol(['admin']);
+require_once __DIR__ . '/../../includes/csrf.php';   // inicia la sesión
 
-// Datos de ejemplo (después vendrán de modelos/Categoria.php con PDO).
-// 'productos' = COUNT de productos con esa fk_categoria.
-$categorias = [
-    ['id' => 1, 'categoria' => 'Entradas',          'productos' => 6],
-    ['id' => 2, 'categoria' => 'Bebidas calientes', 'productos' => 12],
-    ['id' => 3, 'categoria' => 'Bebidas frías',     'productos' => 9],
-    ['id' => 4, 'categoria' => 'Postres',           'productos' => 7],
-    ['id' => 5, 'categoria' => 'Panadería',         'productos' => 0],
-];
+// TODO auth: cuando exista includes/auth.php, cambiar este bloque por su función.
+if (empty($_SESSION['usuario']['id'])) {
+    header('Location: login.php');
+    exit;
+}
+
+if (($_SESSION['usuario']['rol'] ?? '') !== 'admin') {
+    http_response_code(403);
+    exit('Acceso denegado.');
+}
+
+$paginaActual = 'categorias'; // por si el sidebar marca el ítem activo con esta variable
+
+/* ---------- Datos que recibe el diseño ---------- */
+$categorias  = [];
+$errorGlobal = '';
+
+try {
+    require_once __DIR__ . '/../../modelos/Conexion.php';
+    require_once __DIR__ . '/../../modelos/Categoria.php';
+    $categorias = (new Categoria((new Conexion())->conectar()))->listar();
+} catch (Throwable $e) {
+    error_log('[categoria] ' . $e->getMessage());
+    $errorGlobal = 'No se pudo conectar con la base de datos.';
+}
+
+/* ---------- Resultado de la última acción (se muestra una sola vez) ---------- */
+$flash = $_SESSION['flash_categorias'] ?? null;
+unset($_SESSION['flash_categorias']);
+
+$exito = '';
+if (is_array($flash)) {
+    if (!empty($flash['ok'])) {
+        $exito = (string) ($flash['mensaje'] ?? '');
+    } else {
+        $errorGlobal = (string) ($flash['mensaje'] ?? '');
+    }
+}
 ?>
 <!DOCTYPE html>
 <html lang="es">
@@ -27,7 +54,7 @@ $categorias = [
 
     <link rel="stylesheet" href="../assets/lib/bootstrap/css/bootstrap.min.css">
     <link rel="stylesheet" href="../assets/css/style.css">
-    <link rel="stylesheet" href="../assets/css/categorias.css">
+    <link rel="stylesheet" href="../assets/css/categoria.css">
 </head>
 <body>
 <div class="d-flex flex-column flex-lg-row">
@@ -46,6 +73,17 @@ $categorias = [
                 <i class="bi bi-plus-lg"></i> Nueva Categoría
             </a>
         </div>
+
+        <?php if ($exito): ?>
+            <div class="alert alert-success d-flex align-items-center gap-2" role="alert">
+                <i class="bi bi-check-circle-fill"></i> <?= htmlspecialchars($exito, ENT_QUOTES, 'UTF-8') ?>
+            </div>
+        <?php endif; ?>
+        <?php if ($errorGlobal): ?>
+            <div class="alert alert-danger d-flex align-items-center gap-2" role="alert">
+                <i class="bi bi-exclamation-triangle-fill"></i> <?= htmlspecialchars($errorGlobal, ENT_QUOTES, 'UTF-8') ?>
+            </div>
+        <?php endif; ?>
 
         <?php if (empty($categorias)): ?>
 
@@ -95,7 +133,7 @@ $categorias = [
                         </div>
 
                         <div class="d-flex flex-wrap gap-2 border-top pt-3">
-                            <a href="categoria-form.php?id=<?= (int) $c['id'] ?>" class="btn btn-light flex-fill">
+                            <a href="formulario-categoria.php?id=<?= (int) $c['id'] ?>" class="btn btn-light flex-fill">
                                 <i class="bi bi-pencil"></i> Editar
                             </a>
                             <button type="button" class="btn btn-light flex-fill btn-eliminar"
@@ -143,7 +181,7 @@ $categorias = [
                             </td>
                             <td>
                                 <div class="d-flex justify-content-end align-items-center gap-2">
-                                    <a href="categoria-form.php?id=<?= (int) $c['id'] ?>" class="btn btn-light" title="Editar categoría">
+                                    <a href="formulario-categoria.php?id=<?= (int) $c['id'] ?>" class="btn btn-light" title="Editar categoría">
                                         <i class="bi bi-pencil"></i>
                                     </a>
                                     <button type="button" class="btn btn-light btn-eliminar"
