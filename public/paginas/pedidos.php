@@ -1,60 +1,36 @@
 <?php
 // ==========================================
-// PANTALLA: Monitor General de Pedidos (Admin)
+// PANTALLA: Monitor General de Pedidos
 // ==========================================
-// Datos de ejemplo (mismo enfoque que cuentas_ventas.php) mientras no exista la BD.
-// Los tiempos se calculan relativos al momento de la carga para que el
-// "tiempo de espera" se vea real. 'min' = hace cuántos minutos se creó el pedido;
-// 'dur' = minutos que tardó en cerrarse (solo entregados/cancelados).
+require_once __DIR__ . '/../../includes/csrf.php';   // inicia la sesión
 
-$ahora_ms = (int) round(microtime(true) * 1000);
-
-$mesas = range(1, 8);
-
-$pedidos_base = [
-    ['id' => 'PED-112', 'mesa' => 3, 'mesero' => 'Ana R.',    'estado' => 'pendiente',  'min' => 3,   'dur' => null,
-     'items' => [['Latte de Avellana', 2, 75.00], ['Croissant de Almendras', 1, 85.00]], 'notas' => ''],
-    ['id' => 'PED-111', 'mesa' => 5, 'mesero' => 'Luis G.',   'estado' => 'pendiente',  'min' => 6,   'dur' => null,
-     'items' => [['Cheesecake de Frutos Rojos', 1, 110.00], ['Flat White', 1, 70.00]], 'notas' => 'Bien caliente el Flat White.'],
-    ['id' => 'PED-109', 'mesa' => 7, 'mesero' => 'Carlos M.', 'estado' => 'preparando', 'min' => 11,  'dur' => null,
-     'items' => [['Omelette de Champiñones', 2, 140.00], ['Jugo de Naranja', 2, 60.00]], 'notas' => 'Cubiertos extra.'],
-    ['id' => 'PED-107', 'mesa' => 4, 'mesero' => 'Carlos M.', 'estado' => 'preparando', 'min' => 19,  'dur' => null,
-     'items' => [['Latte de Avellana', 2, 75.00], ['Panini Pavo & Queso Brie', 1, 190.00]], 'notas' => 'Sin leche entera, usar leche de almendras en los lattes.'],
-    ['id' => 'PED-108', 'mesa' => 2, 'mesero' => 'Ana R.',    'estado' => 'listo',      'min' => 17,  'dur' => null,
-     'items' => [['Croissant de Almendras', 1, 85.00], ['Espresso Doble', 1, 55.00]], 'notas' => 'El croissant es para llevar.'],
-    ['id' => 'PED-110', 'mesa' => 1, 'mesero' => 'Luis G.',   'estado' => 'listo',      'min' => 8,   'dur' => null,
-     'items' => [['Cold Brew Vainilla Coconut', 2, 90.00]], 'notas' => ''],
-    ['id' => 'PED-106', 'mesa' => 8, 'mesero' => 'Luis G.',   'estado' => 'entregado',  'min' => 42,  'dur' => 18,
-     'items' => [['Omelette de Champiñones', 2, 140.00], ['Jugo de Naranja', 2, 60.00]], 'notas' => ''],
-    ['id' => 'PED-105', 'mesa' => 6, 'mesero' => 'Ana R.',    'estado' => 'entregado',  'min' => 55,  'dur' => 21,
-     'items' => [['Cappuccino', 3, 65.00], ['Cheesecake de Frutos Rojos', 1, 110.00]], 'notas' => ''],
-    ['id' => 'PED-104', 'mesa' => 2, 'mesero' => 'Carlos M.', 'estado' => 'entregado',  'min' => 78,  'dur' => 16,
-     'items' => [['Panini Pavo & Queso Brie', 2, 190.00]], 'notas' => 'Sin brie en uno de los paninis.'],
-    ['id' => 'PED-103', 'mesa' => 5, 'mesero' => 'Luis G.',   'estado' => 'entregado',  'min' => 96,  'dur' => 14,
-     'items' => [['Espresso Doble', 2, 55.00], ['Croissant de Almendras', 2, 85.00]], 'notas' => ''],
-    ['id' => 'PED-102', 'mesa' => 3, 'mesero' => 'Ana R.',    'estado' => 'cancelado',  'min' => 110, 'dur' => 6,
-     'items' => [['Cold Brew Vainilla Coconut', 1, 90.00]], 'notas' => '',
-     'motivo' => 'Cliente se retiró antes de tiempo', 'obs' => ''],
-    ['id' => 'PED-101', 'mesa' => 1, 'mesero' => 'Carlos M.', 'estado' => 'entregado',  'min' => 130, 'dur' => 19,
-     'items' => [['Cappuccino', 2, 65.00], ['Panini Pavo & Queso Brie', 1, 190.00]], 'notas' => ''],
-];
-
-$pedidos_semilla = [];
-foreach ($pedidos_base as $p) {
-    $creado = $ahora_ms - $p['min'] * 60000;
-    $pedidos_semilla[] = [
-        'id'      => $p['id'],
-        'mesa'    => $p['mesa'],
-        'mesero'  => $p['mesero'],
-        'estado'  => $p['estado'],
-        'creado'  => $creado,
-        'fin'     => $p['dur'] !== null ? $creado + $p['dur'] * 60000 : null,
-        'items'   => array_map(fn($i) => ['nombre' => $i[0], 'cant' => $i[1], 'precio' => $i[2]], $p['items']),
-        'notas'   => $p['notas'],
-        'motivo'  => $p['motivo'] ?? '',
-        'obs'     => $p['obs'] ?? '',
-    ];
+// El login guarda $_SESSION['usuario'] = ['id' => ..., 'rol' => ..., ...]
+if (empty($_SESSION['usuario']['id'])) {
+    header('Location: login.php');
+    exit;
 }
+$idUsuario = (int) $_SESSION['usuario']['id'];
+$rol       = (string) ($_SESSION['usuario']['rol'] ?? '');
+
+// Ven el monitor todos los roles; editar y cancelar solo admin y el mesero dueño del pedido.
+$pedidos     = [];
+$mesas       = [];
+$errorGlobal = '';
+
+try {
+    require_once __DIR__ . '/../../modelos/Conexion.php';
+    require_once __DIR__ . '/../../modelos/Pedido.php';
+    $modeloPedido = new Pedido((new Conexion())->conectar());
+    $pedidos = $modeloPedido->listarParaTabla($rol, $idUsuario);
+    $mesas   = $modeloPedido->listarMesas();
+} catch (Throwable $e) {
+    error_log('[pedidos] ' . $e->getMessage());
+    $errorGlobal = 'No se pudo conectar con la base de datos.';
+}
+
+// Resultado de la última acción (se muestra una sola vez)
+$flash = $_SESSION['flash_pedidos'] ?? null;
+unset($_SESSION['flash_pedidos']);
 
 // Flags seguros para incrustar JSON dentro de <script>
 $json_flags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE;
@@ -97,6 +73,10 @@ $json_flags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON
             </div>
         </div>
 
+        <?php if ($errorGlobal): ?>
+            <div class="bn-nota mb-4"><i class="bi bi-exclamation-triangle-fill me-1"></i> <?= htmlspecialchars($errorGlobal, ENT_QUOTES, 'UTF-8') ?></div>
+        <?php endif; ?>
+
         <!-- Filtros + contador -->
         <div class="bn-card bn-filtros mb-4">
             <div class="d-flex flex-column flex-lg-row gap-3 justify-content-between align-items-lg-center">
@@ -117,7 +97,7 @@ $json_flags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON
                         <select id="filtroMesa" class="form-select bn-select">
                             <option value="todas">Todas las mesas</option>
                             <?php foreach ($mesas as $m): ?>
-                                <option value="<?= $m; ?>">Mesa <?= $m; ?></option>
+                                <option value="<?= (int) $m['id']; ?>">Mesa <?= htmlspecialchars($m['cod'], ENT_QUOTES, 'UTF-8'); ?></option>
                             <?php endforeach; ?>
                         </select>
                     </div>
@@ -126,7 +106,7 @@ $json_flags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON
                 <div class="d-flex flex-column align-items-lg-end gap-1">
                     <span class="bn-contador">
                         <i class="bi bi-receipt-cutoff" style="color: var(--acento);"></i>
-                        Pedidos registrados hoy
+                        Pedidos en pantalla
                         <strong id="totalHoy">0</strong>
                     </span>
                     <small class="text-muted pe-lg-2" id="textoMostrando"></small>
@@ -155,7 +135,7 @@ $json_flags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON
             <div id="vacioPedidos" class="bn-vacio d-none">
                 <i class="bi bi-inboxes"></i>
                 <h4>Sin pedidos para mostrar</h4>
-                <p class="mb-0">Prueba cambiando los filtros de estado o de mesa.</p>
+                <p class="mb-0">No hay pedidos de hoy ni abiertos. Prueba cambiando los filtros de estado o de mesa.</p>
             </div>
         </div>
     </main>
@@ -214,7 +194,7 @@ $json_flags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON
                     </div>
                     <div>
                         <label for="cancelarObs" class="bn-label">Observaciones (opcional)</label>
-                        <textarea id="cancelarObs" class="form-control bn-input" rows="3" maxlength="200" placeholder="Detalles adicionales..."></textarea>
+                        <textarea id="cancelarObs" class="form-control bn-input" rows="3" maxlength="110" placeholder="Detalles adicionales..."></textarea>
                     </div>
                 </div>
                 <div class="modal-footer">
@@ -233,11 +213,10 @@ $json_flags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON
         'use strict';
 
         // ---------- Datos ----------
-        // Los pedidos del día se guardan en el navegador (localStorage) para que
-        // las cancelaciones sobrevivan a recargar la página. Cuando exista la BD,
-        // basta con reemplazar cargar()/guardar() por llamadas a /acciones/*.php.
-        const SEMILLA = <?= json_encode($pedidos_semilla, $json_flags); ?>;
-        const CLAVE   = 'beanora_pedidos_<?= date('Ymd'); ?>';
+        // Los pedidos vienen de la base de datos (modelos/Pedido.php).
+        const PEDIDOS    = <?= json_encode($pedidos, $json_flags); ?>;
+        const CSRF_TOKEN = <?= json_encode(csrf_token(), $json_flags); ?>;
+        const FLASH      = <?= json_encode($flash, $json_flags); ?>;
         const ESPERA_AVISO  = 10;  // minutos: aviso amarillo
         const ESPERA_ALERTA = 15;  // minutos: alerta roja
 
@@ -249,24 +228,8 @@ $json_flags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON
             cancelado:  { txt: 'Cancelado',  icono: 'bi-x-circle' }
         };
 
-        let pedidos = cargar();
+        let pedidos = PEDIDOS;
         let pedidoParaCancelar = null;
-
-        function cargar() {
-            try {
-                const crudo = localStorage.getItem(CLAVE);
-                if (crudo) {
-                    const datos = JSON.parse(crudo);
-                    if (Array.isArray(datos) && datos.length) return datos;
-                }
-            } catch (e) { /* almacenamiento no disponible: se usa la semilla */ }
-            const inicial = SEMILLA.map(p => Object.assign({}, p));
-            guardar(inicial);
-            return inicial;
-        }
-        function guardar(lista) {
-            try { localStorage.setItem(CLAVE, JSON.stringify(lista || pedidos)); } catch (e) {}
-        }
 
         // ---------- Utilidades ----------
         const $ = id => document.getElementById(id);
@@ -292,6 +255,7 @@ $json_flags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON
         function celdaEspera(p) {
             const m = minutosEspera(p);
             if (p.estado === 'entregado' || p.estado === 'cancelado') {
+                if (p.fin == null) return '<span class="bn-espera fin">—</span>';   // sin hora de cierre registrada
                 return '<span class="bn-espera fin">' + formatoMinutos(m) + '</span>';
             }
             let clase = '', icono = '';
@@ -319,7 +283,7 @@ $json_flags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON
 
             const lista = pedidos
                 .filter(p => (fEstado === 'todos' || p.estado === fEstado) &&
-                             (fMesa === 'todas' || String(p.mesa) === fMesa))
+                             (fMesa === 'todas' || String(p.mesaId) === fMesa))
                 .sort((a, b) => b.creado - a.creado);
 
             $('totalHoy').textContent = pedidos.length;
@@ -330,7 +294,7 @@ $json_flags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON
             $('vacioPedidos').classList.toggle('d-none', lista.length > 0);
 
             $('tbodyPedidos').innerHTML = lista.map(p => {
-                const puedeCancelar = p.estado !== 'entregado' && p.estado !== 'cancelado';
+                const puedeCancelar = !!p.puedeCancelar;
                 return '<tr class="' + (p.estado === 'cancelado' ? 'cancelado' : '') + '">' +
                     '<td class="ps-4 bn-num-pedido">' + esc(p.id) + '</td>' +
                     '<td>Mesa ' + esc(p.mesa) + '</td>' +
@@ -340,9 +304,10 @@ $json_flags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON
                     '<td>' + celdaEspera(p) + '</td>' +
                     '<td class="text-end pe-4 text-nowrap">' +
                         '<button type="button" class="bn-accion me-1" data-accion="detalle" data-id="' + esc(p.id) + '"><i class="bi bi-eye"></i> Detalle</button>' +
+                        (p.puedeEditar ? '<a href="formulario-pedidos.php?id=' + encodeURIComponent(p.pk) + '" class="bn-accion me-1 text-decoration-none" title="Editar pedido"><i class="bi bi-pencil"></i> Editar</a>' : '') +
                         '<button type="button" class="bn-accion peligro" data-accion="cancelar" data-id="' + esc(p.id) + '"' +
                             (puedeCancelar ? '' : ' disabled') +
-                            ' title="' + (puedeCancelar ? 'Cancelar pedido' : 'Este pedido ya no se puede cancelar') + '"><i class="bi bi-x-circle"></i> Cancelar</button>' +
+                            ' title="' + (puedeCancelar ? 'Cancelar pedido' : 'No puedes cancelar este pedido') + '"><i class="bi bi-x-circle"></i> Cancelar</button>' +
                     '</td></tr>';
             }).join('');
 
@@ -382,7 +347,7 @@ $json_flags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON
         // ---------- Cancelación ----------
         function abrirCancelar(id) {
             const p = pedidos.find(x => x.id === id);
-            if (!p || p.estado === 'entregado' || p.estado === 'cancelado') return;
+            if (!p || !p.puedeCancelar) return;
             pedidoParaCancelar = id;
             $('cancelarId').textContent = id;
             $('formCancelar').reset();
@@ -396,15 +361,34 @@ $json_flags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON
             if (!motivo) { $('cancelarMotivo').classList.add('is-invalid'); return; }
             const p = pedidos.find(x => x.id === pedidoParaCancelar);
             if (!p) return;
-            p.estado = 'cancelado';
-            p.fin    = Date.now();
-            p.motivo = motivo;
-            p.obs    = $('cancelarObs').value.trim().slice(0, 200);
-            guardar();
-            modalCancelar.hide();
-            renderTabla();
-            aviso('Pedido ' + p.id + ' cancelado y registrado en la bitácora.', 'aviso');
-            pedidoParaCancelar = null;
+
+            const boton = e.submitter || this.querySelector('[type="submit"]');
+            boton.disabled = true;
+
+            fetch('../acciones/pedido-cancelar.php', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    csrf_token: CSRF_TOKEN,
+                    id: p.pk,
+                    motivo: motivo,
+                    obs: $('cancelarObs').value.trim().slice(0, 110)
+                })
+            })
+            .then(r => r.json().catch(() => ({ ok: false, mensaje: 'Respuesta no válida del servidor.' })))
+            .then(res => {
+                if (res.ok) {
+                    window.location.reload();        // el aviso verde llega por la sesión (flash)
+                    return;
+                }
+                modalCancelar.hide();
+                aviso(res.mensaje || 'No se pudo cancelar el pedido.', 'aviso');
+                boton.disabled = false;
+            })
+            .catch(() => {
+                aviso('No se pudo conectar con el servidor.', 'aviso');
+                boton.disabled = false;
+            });
         });
         $('cancelarMotivo').addEventListener('change', e => e.target.classList.remove('is-invalid'));
 
@@ -421,6 +405,7 @@ $json_flags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON
         // Actualiza los tiempos de espera cada 30 s ("tiempo real")
         renderTabla();
         setInterval(renderTabla, 30000);
+        if (FLASH && FLASH.mensaje) aviso(FLASH.mensaje, FLASH.ok ? undefined : 'aviso');
     })();
     </script>
 </body>
