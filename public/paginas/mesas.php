@@ -3,29 +3,53 @@
  * Beanora - Tablero de Mesas
  * Ubicación: public/paginas/mesas.php
  *
- * Los datos son de ejemplo (los de la maqueta). Cuando tengas el modelo de mesas,
- * reemplaza $mesas por la consulta a la base de datos y haz que el cambio de estado
- * y el alta de mesa llamen a public/acciones/*.php (fetch/POST) en lugar de solo
- * modificar el arreglo en JavaScript.
+ * Las mesas salen de la BD con el procedimiento almacenado listar_mesas (modelos/Mesa.php).
+ * Alta y edición (solo admin): formulario-mesas.php  →  acciones/mesa_guardar.php
+ *
+ * OJO: el botón "Cambiar Estado" de cada tarjeta todavía solo cambia la pantalla (JavaScript);
+ * no guarda en la BD. Falta su acción/procedimiento (es de la parte de operación del salón).
  */
 
+require_once __DIR__ . '/../../includes/auth.php';   // sesión iniciada (si no, manda al login)
+require_once __DIR__ . '/../../includes/csrf.php';
+require_once __DIR__ . '/../../modelos/Mesa.php';
+
 $paginaActual = 'mesas'; // por si el sidebar marca el ítem activo con esta variable
+$esAdmin      = (($_SESSION['usuario']['rol'] ?? '') === 'admin');
 
-/* 'minutos' = tiempo de ocupación. 'estado': libre | ocupada | cuenta */
-$mesas = [
-    ['id' => 1, 'numero' => 1, 'estado' => 'libre',   'mesero' => 'Carlos M.',    'minutos' => 0],
-    ['id' => 2, 'numero' => 2, 'estado' => 'ocupada', 'mesero' => 'Ana R.',       'minutos' => 18],
-    ['id' => 3, 'numero' => 3, 'estado' => 'libre',   'mesero' => 'Sin asignar',  'minutos' => 0],
-    ['id' => 4, 'numero' => 4, 'estado' => 'ocupada', 'mesero' => 'Carlos M.',    'minutos' => 42],
-    ['id' => 5, 'numero' => 5, 'estado' => 'cuenta',  'mesero' => 'Luis G.',      'minutos' => 55],
-    ['id' => 6, 'numero' => 6, 'estado' => 'ocupada', 'mesero' => 'Ana R.',       'minutos' => 10],
-    ['id' => 7, 'numero' => 7, 'estado' => 'libre',   'mesero' => 'Sin asignar',  'minutos' => 0],
-    ['id' => 8, 'numero' => 8, 'estado' => 'cuenta',  'mesero' => 'Luis G.',      'minutos' => 35],
-];
+/* 'minutos' = tiempo de ocupación. 'estado' (para la pantalla): libre | ocupada | cuenta | fuera */
+$mesas   = [];
+$errorBD = '';
 
-$meseros = ['Sin asignar', 'Carlos Morales', 'Ana Ruiz', 'Luis Gómez'];
+try {
+    foreach (Mesa::listar() as $m) {
+        $estado = $m['estatus'] !== '1'
+            ? 'fuera'                                           // estatus '0' = fuera de servicio
+            : ($m['estado'] === 'esperando_cuenta' ? 'cuenta' : $m['estado']);
+        if (!in_array($estado, ['libre', 'ocupada', 'cuenta', 'fuera'], true)) {
+            $estado = 'libre';
+        }
+        $mesas[] = [
+            'id'      => (int) $m['pk_mesa'],
+            'codigo'  => (string) $m['cod_mesa'],
+            'estado'  => $estado,
+            'mesero'  => $m['mesero'] ?? 'Sin asignar',
+            'minutos' => (int) $m['minutos'],
+        ];
+    }
+} catch (Throwable $ex) {
+    error_log('[Beanora] mesas.php: ' . $ex->getMessage());
+    $errorBD = 'No se pudieron cargar las mesas. Revisa la conexión con la base de datos e intenta de nuevo.';
+}
+
+// Aviso de la última operación (alta/edición); se muestra una sola vez
+$flash = $_SESSION['flash_mesas'] ?? null;
+unset($_SESSION['flash_mesas']);
 
 $umbralAlerta = 40; // minutos: una mesa ocupada con más tiempo se marca en alerta
+
+// Flags seguros para incrustar JSON dentro de <script>
+$json_flags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE;
 ?>
 <!DOCTYPE html>
 <html lang="es">
@@ -61,10 +85,16 @@ $umbralAlerta = 40; // minutos: una mesa ocupada con más tiempo se marca en ale
                 <h1 class="bn-titulo">Tablero de Mesas</h1>
                 <p class="bn-subtitulo">Control de distribución en salón y tiempos de ocupación.</p>
             </div>
-            <a href="formulario-mesas.php" class="bn-btn bn-btn-verde align-self-start text-decoration-none">
-                <i class="bi bi-plus-lg"></i> Agregar Mesa
-            </a>
+            <?php if ($esAdmin): ?>
+                <a href="formulario-mesas.php" class="bn-btn bn-btn-verde align-self-start text-decoration-none">
+                    <i class="bi bi-plus-lg"></i> Agregar Mesa
+                </a>
+            <?php endif; ?>
         </div>
+
+        <?php if ($errorBD): ?>
+            <div class="alert alert-danger" role="alert"><?= htmlspecialchars($errorBD, ENT_QUOTES, 'UTF-8') ?></div>
+        <?php endif; ?>
 
         <!-- ================= Leyenda y filtros ================= -->
         <div class="bn-card bn-filtros mb-4">
@@ -76,6 +106,7 @@ $umbralAlerta = 40; // minutos: una mesa ocupada con más tiempo se marca en ale
                     <span class="d-inline-flex align-items-center gap-2"><span class="bn-dot bn-dot-libre"></span> Libre</span>
                     <span class="d-inline-flex align-items-center gap-2"><span class="bn-dot bn-dot-ocupada"></span> Ocupada</span>
                     <span class="d-inline-flex align-items-center gap-2"><span class="bn-dot bn-dot-cuenta"></span> Esperando Cuenta</span>
+                    <span class="d-inline-flex align-items-center gap-2"><span class="bn-dot bn-dot-fuera"></span> Fuera de servicio</span>
                 </div>
 
                 <!-- Filtros por estado -->
@@ -84,6 +115,7 @@ $umbralAlerta = 40; // minutos: una mesa ocupada con más tiempo se marca en ale
                     <button type="button" class="bn-chip" data-filtro="libre">Libres <span class="n" data-cuenta="libre">0</span></button>
                     <button type="button" class="bn-chip" data-filtro="ocupada">Ocupadas <span class="n" data-cuenta="ocupada">0</span></button>
                     <button type="button" class="bn-chip" data-filtro="cuenta">Esperando Cuenta <span class="n" data-cuenta="cuenta">0</span></button>
+                    <button type="button" class="bn-chip" data-filtro="fuera">Fuera de servicio <span class="n" data-cuenta="fuera">0</span></button>
                 </div>
             </div>
         </div>
@@ -95,46 +127,10 @@ $umbralAlerta = 40; // minutos: una mesa ocupada con más tiempo se marca en ale
         <div id="mesasVacio" class="bn-card bn-vacio d-none">
             <i class="bi bi-grid-3x3-gap"></i>
             <h4>No hay mesas en este estado</h4>
-            <p class="mb-0">Prueba con otro filtro o agrega una mesa nueva.</p>
+            <p class="mb-0">Prueba con otro filtro<?= $esAdmin ? ' o agrega una mesa nueva' : '' ?>.</p>
         </div>
 
     </main>
-</div>
-
-<!-- ================= Modal: Agregar mesa (HU-06) ================= -->
-<div class="modal fade bn-modal" id="modalNuevaMesa" tabindex="-1" aria-labelledby="modalNuevaMesaLabel" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered" style="max-width: 440px;">
-        <div class="modal-content">
-            <div class="modal-header">
-                <h2 class="modal-title" id="modalNuevaMesaLabel">Agregar Mesa</h2>
-                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
-            </div>
-
-            <form id="formNuevaMesa" novalidate>
-                <div class="modal-body">
-                    <div class="mb-3">
-                        <label for="mesaNumero" class="bn-label">Número / Identificador de Mesa</label>
-                        <input type="number" id="mesaNumero" class="bn-input w-100" min="1" max="50" required placeholder="Ej. 13">
-                        <div class="invalid-feedback" id="mesaNumeroError">Ingresa un número entre 1 y 50.</div>
-                    </div>
-
-                    <div>
-                        <label for="mesaMesero" class="bn-label">Mesero Asignado Inicial</label>
-                        <select id="mesaMesero" class="bn-select form-select">
-                            <?php foreach ($meseros as $m): ?>
-                                <option value="<?= htmlspecialchars($m) ?>"><?= htmlspecialchars($m) ?></option>
-                            <?php endforeach; ?>
-                        </select>
-                    </div>
-                </div>
-
-                <div class="modal-footer">
-                    <button type="button" class="bn-btn bn-btn-suave" data-bs-dismiss="modal">Cancelar</button>
-                    <button type="submit" class="bn-btn bn-btn-verde">Agregar</button>
-                </div>
-            </form>
-        </div>
-    </div>
 </div>
 
 <!-- Avisos -->
@@ -144,20 +140,26 @@ $umbralAlerta = 40; // minutos: una mesa ocupada con más tiempo se marca en ale
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 <script>
     /* ---------- Estado ---------- */
-    const UMBRAL_ALERTA = <?= (int)$umbralAlerta ?>;
-    let mesas = <?= json_encode($mesas, JSON_UNESCAPED_UNICODE) ?>;
+    const UMBRAL_ALERTA = <?= (int) $umbralAlerta ?>;
+    const ES_ADMIN      = <?= $esAdmin ? 'true' : 'false' ?>;
+    const FLASH         = <?= json_encode($flash, $json_flags) ?>;
+    let mesas = <?= json_encode($mesas, $json_flags) ?>;
     let filtroActual = 'todas';
 
     const ESTADOS = {
-        libre:   { etiqueta: 'Libre',          clase: 'libre'   },
-        ocupada: { etiqueta: 'Ocupada',        clase: 'ocupada' },
-        cuenta:  { etiqueta: 'Esperando Cta.', clase: 'cuenta'  }
+        libre:   { etiqueta: 'Libre',            clase: 'libre'   },
+        ocupada: { etiqueta: 'Ocupada',          clase: 'ocupada' },
+        cuenta:  { etiqueta: 'Esperando Cta.',   clase: 'cuenta'  },
+        fuera:   { etiqueta: 'Fuera de servicio', clase: 'fuera'  }
     };
 
     const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
-    // "Carlos Morales" -> "Carlos M."; "Sin asignar" se deja igual
+    // "Carlos Morales" -> "Carlos M.";  "Sin asignar" se deja igual
     const abreviar = n => n === 'Sin asignar' ? n : n.replace(/^(\S+) (\S)\S*$/, '$1 $2.');
+
+    // "M-01" -> "1" (para el círculo de la tarjeta)
+    const numeroCorto = cod => { const n = (cod.match(/\d+/) || [cod.charAt(0)])[0]; return n.replace(/^0+(?=\d)/, ''); };
 
     /* ---------- Render ---------- */
     function renderMesas() {
@@ -165,18 +167,19 @@ $umbralAlerta = 40; // minutos: una mesa ocupada con más tiempo se marca en ale
         const vacio = document.getElementById('mesasVacio');
         const lista = mesas
             .filter(m => filtroActual === 'todas' || m.estado === filtroActual)
-            .sort((a, b) => a.numero - b.numero);
+            .sort((a, b) => a.codigo.localeCompare(b.codigo, undefined, { numeric: true }));
 
         grid.innerHTML = lista.map(m => {
             const e = ESTADOS[m.estado];
             const enAlerta = m.estado === 'ocupada' && m.minutos >= UMBRAL_ALERTA;
+            const fuera = m.estado === 'fuera';
             return `
             <div class="col-12 col-sm-6 col-lg-4 col-xxl-3">
                 <article class="bn-card bn-mesa bn-mesa-${e.clase} ${enAlerta ? 'en-alerta' : ''} h-100 p-3 p-xl-4 d-flex flex-column gap-3">
                     <div class="d-flex align-items-center justify-content-between gap-2">
                         <div class="d-flex align-items-center gap-2">
-                            <span class="bn-mesa-num">${m.numero}</span>
-                            <h3 class="bn-mesa-titulo">Mesa #${m.numero}</h3>
+                            <span class="bn-mesa-num">${esc(numeroCorto(m.codigo))}</span>
+                            <h3 class="bn-mesa-titulo">Mesa ${esc(m.codigo)}</h3>
                         </div>
                         <span class="bn-estado bn-estado-mesa-${e.clase}">${e.etiqueta}</span>
                     </div>
@@ -184,19 +187,23 @@ $umbralAlerta = 40; // minutos: una mesa ocupada con más tiempo se marca en ale
                     <div class="small">
                         <div class="d-flex justify-content-between mb-1">
                             <span class="bn-mesa-dato"><i class="bi bi-person-badge"></i> Mesero:</span>
-                            <span class="fw-medium">${esc(m.mesero)}</span>
+                            <span class="fw-medium">${esc(abreviar(m.mesero))}</span>
                         </div>
                         <div class="d-flex justify-content-between">
                             <span class="bn-mesa-dato"><i class="bi bi-clock"></i> Tiempo:</span>
-                            <span class="bn-espera ${enAlerta ? 'alerta' : ''}">${m.minutos} min${enAlerta ? ' <i class="bi bi-exclamation-triangle-fill"></i>' : ''}</span>
+                            <span class="bn-espera ${enAlerta ? 'alerta' : ''}">${fuera ? '—' : esc(m.minutos) + ' min'}${enAlerta ? ' <i class="bi bi-exclamation-triangle-fill"></i>' : ''}</span>
                         </div>
                     </div>
 
                     <div class="mt-auto pt-3 d-flex align-items-center gap-2 bn-mesa-pie">
-                        <button type="button" class="bn-accion flex-grow-1 justify-content-center" data-cambiar="${m.id}">
+                        <button type="button" class="bn-accion flex-grow-1 justify-content-center" data-cambiar="${m.id}" ${fuera ? 'disabled' : ''}>
                             <i class="bi bi-arrow-repeat"></i> Cambiar Estado
                         </button>
-                        <a href="pedidos.php?mesa=${m.numero}" class="bn-accion bn-accion-solido" title="Ver comanda" aria-label="Ver comanda de la mesa ${m.numero}">
+                        ${ES_ADMIN ? `
+                        <a href="formulario-mesas.php?id=${encodeURIComponent(m.id)}" class="bn-accion" title="Editar mesa" aria-label="Editar la mesa ${esc(m.codigo)}">
+                            <i class="bi bi-pencil-square"></i>
+                        </a>` : ''}
+                        <a href="pedidos.php?mesa=${encodeURIComponent(m.codigo)}" class="bn-accion bn-accion-solido" title="Ver comanda" aria-label="Ver comanda de la mesa ${esc(m.codigo)}">
                             <i class="bi bi-eye"></i>
                         </a>
                     </div>
@@ -209,7 +216,7 @@ $umbralAlerta = 40; // minutos: una mesa ocupada con más tiempo se marca en ale
     }
 
     function actualizarContadores() {
-        const cuentas = { todas: mesas.length, libre: 0, ocupada: 0, cuenta: 0 };
+        const cuentas = { todas: mesas.length, libre: 0, ocupada: 0, cuenta: 0, fuera: 0 };
         mesas.forEach(m => cuentas[m.estado]++);
         document.querySelectorAll('[data-cuenta]').forEach(el => el.textContent = cuentas[el.dataset.cuenta]);
     }
@@ -223,74 +230,43 @@ $umbralAlerta = 40; // minutos: una mesa ocupada con más tiempo se marca en ale
         renderMesas();
     });
 
-    /* ---------- Cambiar estado (libre -> ocupada -> cuenta -> libre) ---------- */
+    /* ---------- Cambiar estado (libre -> ocupada -> cuenta -> libre) ----------
+       SOLO visual por ahora: no se guarda en la BD (ver nota al inicio del archivo). */
     document.getElementById('gridMesas').addEventListener('click', e => {
         const btn = e.target.closest('[data-cambiar]');
         if (!btn) return;
         const mesa = mesas.find(m => m.id === Number(btn.dataset.cambiar));
-        if (!mesa) return;
+        if (!mesa || mesa.estado === 'fuera') return;
 
         if (mesa.estado === 'libre') {
             mesa.estado = 'ocupada'; mesa.minutos = 2;
-            if (mesa.mesero === 'Sin asignar') mesa.mesero = 'Carlos M.';
         } else if (mesa.estado === 'ocupada') {
             mesa.estado = 'cuenta';
         } else {
-            mesa.estado = 'libre'; mesa.minutos = 0; mesa.mesero = 'Sin asignar';
+            mesa.estado = 'libre'; mesa.minutos = 0;
         }
         renderMesas();
-        avisar(`Mesa #${mesa.numero} actualizada a ${ESTADOS[mesa.estado].etiqueta.toUpperCase()}`);
+        avisar(`Mesa ${mesa.codigo} actualizada a ${ESTADOS[mesa.estado].etiqueta.toUpperCase()}`);
     });
-
-    /* ---------- Agregar mesa (HU-06) ---------- */
-    const modalEl = document.getElementById('modalNuevaMesa');
-    const formEl  = document.getElementById('formNuevaMesa');
-    const numEl   = document.getElementById('mesaNumero');
-    const numErr  = document.getElementById('mesaNumeroError');
-
-    formEl.addEventListener('submit', e => {
-        e.preventDefault();
-        const num = parseInt(numEl.value, 10);
-
-        let error = '';
-        if (!Number.isInteger(num) || num < 1 || num > 50) error = 'Ingresa un número entre 1 y 50.';
-        else if (mesas.some(m => m.numero === num)) error = `La mesa #${num} ya existe.`;
-
-        numEl.classList.toggle('is-invalid', !!error);
-        if (error) { numErr.textContent = error; return; }
-
-        mesas.push({
-            id: Date.now(),
-            numero: num,
-            estado: 'libre',
-            mesero: abreviar(document.getElementById('mesaMesero').value),
-            minutos: 0
-        });
-
-        bootstrap.Modal.getInstance(modalEl).hide();
-        renderMesas();
-        avisar(`Mesa #${num} registrada con éxito.`);
-    });
-
-    modalEl.addEventListener('hidden.bs.modal', () => {
-        formEl.reset();
-        numEl.classList.remove('is-invalid');
-    });
-    modalEl.addEventListener('shown.bs.modal', () => numEl.focus());
 
     /* ---------- Avisos ---------- */
-    function avisar(texto) {
+    function avisar(texto, tipo) {
         const t = document.createElement('div');
-        t.className = 'bn-toast';
-        t.innerHTML = `<i class="bi bi-info-circle-fill"></i><span>${esc(texto)}</span>`;
+        t.className = 'bn-toast' + (tipo === 'aviso' ? ' aviso' : '');
+        const i = document.createElement('i');
+        i.className = 'bi ' + (tipo === 'aviso' ? 'bi-exclamation-triangle-fill' : 'bi-check-circle-fill');
+        const s = document.createElement('span');
+        s.textContent = texto;                       // textContent: el texto nunca se interpreta como HTML
+        t.append(i, s);
         document.getElementById('toasts').appendChild(t);
         setTimeout(() => {
             t.classList.add('saliendo');
             setTimeout(() => t.remove(), 300);
-        }, 3000);
+        }, 3200);
     }
 
     renderMesas();
+    if (FLASH && FLASH.msg) avisar(FLASH.msg, FLASH.tipo);
 </script>
 </body>
 </html>

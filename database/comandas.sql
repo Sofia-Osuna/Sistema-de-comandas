@@ -416,7 +416,7 @@ CREATE TABLE `usuarios` (
 INSERT INTO `usuarios` (`pk_usuario`, `fk_rol`, `nombres`, `apellido_paterno`, `apellido_materno`, `correo`, `password_hash`, `google_id`, `intentos_fallidos`, `bloqueado_hasta`, `ultimo_acceso`, `estatus`) VALUES
 (1, 1, 'Admin', 'Prueba', NULL, 'osofia217@gmail.com', NULL, NULL, 0, NULL, NULL, '1'),
 -- ! CAMBIAN EL REGISTRO CON ID 2 CON SU CORREO
-(2, 1, 'Alumno', 'Prueba', 'Google', 'al202400085itid@gmail.com', '$2y$10$0erIF0pvu8FS1hr8yFFWa.UwEPYu5cYLpXBTLm9wvqIJ0RTPEgBYG', '117119017907966385796', 0, NULL, '2026-12-02 00:54:47', '1'),
+(2, 1, 'Alumno', 'Prueba', 'Google', 'gemanoeliarivasds@gmail.com', '$2y$10$0erIF0pvu8FS1hr8yFFWa.UwEPYu5cYLpXBTLm9wvqIJ0RTPEgBYG', '117119017907966385796', 0, NULL, '2026-12-02 00:54:47', '1'),
 (3, 2, 'Carlos', 'Mendoza', 'Ruiz', 'carlos.mendoza@comandas.local', '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', NULL, 0, NULL, '2026-12-01 19:00:00', '1'),
 (4, 2, 'Valeria', 'Torres', 'Lozano', 'valeria.torres@comandas.local', NULL, '109283746510293847561', 0, NULL, '2026-12-01 19:10:00', '1'),
 (5, 3, 'Luis', 'Hernandez', 'Ortiz', 'luis.hernandez@comandas.local', '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', NULL, 0, NULL, '2026-12-01 17:45:00', '1'),

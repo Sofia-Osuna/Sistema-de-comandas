@@ -1,45 +1,28 @@
 <?php
 /**
  * Beanora - Formulario de Mesa (nueva / editar)
- * Ubicación: public/paginas/mesa_form.php
+ * Ubicación: public/paginas/formulario-mesas.php
  *
- *   mesa_form.php          -> nueva mesa
- *   mesa_form.php?id=4     -> editar la mesa con pk_mesa = 4
+ *   formulario-mesas.php          -> nueva mesa
+ *   formulario-mesas.php?id=4     -> editar la mesa con pk_mesa = 4
+ *
+ * Esta página es SOLO VISTA: lee con el modelo (procedimientos almacenados) y pinta el formulario.
+ * El formulario se envía a public/acciones/mesa_guardar.php, que valida, guarda y regresa a mesas.php.
  *
  * Campos según el diccionario de datos (tabla `mesas`):
  *   cod_mesa              VARCHAR(10)  NOT NULL, UNIQUE  (ej. M-01)
  *   fk_usuario_encargado  INT NULL     -> usuarios.pk_usuario (rol mesero). NULL = sin asignar
- *   estatus               CHAR(1)      '1' = disponible, '0' = fuera de servicio
+ *   estatus               CHAR(1)      '1' = disponible, '0' = fuera de servicio (solo se cambia al editar)
  *   estado                (libre | ocupada | esperando_cuenta) NO se captura aquí:
  *                         nace como 'libre' y lo cambia la operación del salón.
- *
- * Los arreglos de abajo son de ejemplo. Sustitúyelos por consultas a la BD
- * (ver los TODO) cuando tengas el modelo de mesas y usuarios.
  */
 
+require_once __DIR__ . '/../../includes/auth.php';   // sesión iniciada (si no, manda al login)
+requerirRol(['admin']);                              // solo el administrador da de alta / edita mesas
+require_once __DIR__ . '/../../includes/csrf.php';
+require_once __DIR__ . '/../../modelos/Mesa.php';
+
 $paginaActual = 'mesas'; // por si el sidebar marca el ítem activo con esta variable
-
-/* ---------- Datos de ejemplo ---------- */
-
-// TODO BD: SELECT pk_usuario, nombres, apellido_paterno FROM usuarios u
-//          JOIN roles r ON r.pk_rol = u.fk_rol WHERE r.rol = 'mesero' AND u.estatus = '1'
-$meseros = [
-    2 => 'Carlos Morales',
-    3 => 'Ana Ruiz',
-    6 => 'Luis Gómez',
-];
-
-// TODO BD: SELECT pk_mesa, cod_mesa, fk_usuario_encargado, estado, estatus FROM mesas
-$mesasEjemplo = [
-    1 => ['cod_mesa' => 'M-01', 'fk_usuario_encargado' => 2,    'estado' => 'libre',            'estatus' => '1'],
-    2 => ['cod_mesa' => 'M-02', 'fk_usuario_encargado' => 3,    'estado' => 'ocupada',          'estatus' => '1'],
-    3 => ['cod_mesa' => 'M-03', 'fk_usuario_encargado' => null, 'estado' => 'libre',            'estatus' => '1'],
-    4 => ['cod_mesa' => 'M-04', 'fk_usuario_encargado' => 2,    'estado' => 'ocupada',          'estatus' => '1'],
-    5 => ['cod_mesa' => 'M-05', 'fk_usuario_encargado' => 6,    'estado' => 'esperando_cuenta', 'estatus' => '1'],
-    6 => ['cod_mesa' => 'M-06', 'fk_usuario_encargado' => 3,    'estado' => 'ocupada',          'estatus' => '1'],
-    7 => ['cod_mesa' => 'M-07', 'fk_usuario_encargado' => null, 'estado' => 'libre',            'estatus' => '0'],
-    8 => ['cod_mesa' => 'M-08', 'fk_usuario_encargado' => 6,    'estado' => 'esperando_cuenta', 'estatus' => '1'],
-];
 
 $estadosMesa = [
     'libre'            => ['Libre',          'libre'],
@@ -48,16 +31,27 @@ $estadosMesa = [
 ];
 
 /* ---------- Modo: nueva o editar ---------- */
-$id           = isset($_GET['id']) ? (int)$_GET['id'] : 0;
-$modoEdicion  = $id > 0;
-$mesaActual   = null;
+$id          = isset($_GET['id']) ? (int) $_GET['id'] : 0;
+$modoEdicion = $id > 0;
+$mesaActual  = null;
+$meseros     = [];     // pk_usuario => nombre
+$errorCarga  = '';
 
-if ($modoEdicion) {
-    $mesaActual = $mesasEjemplo[$id] ?? null;        // TODO BD: buscar por pk_mesa
-    if ($mesaActual === null) {
-        header('Location: mesas.php');
-        exit;
+try {
+    foreach (Mesa::meseros() as $m) {
+        $meseros[(int) $m['pk_usuario']] = trim($m['nombres'] . ' ' . $m['apellido_paterno']);
     }
+    if ($modoEdicion) {
+        $mesaActual = Mesa::obtener($id);
+        if ($mesaActual === null) {
+            $_SESSION['flash_mesas'] = ['tipo' => 'aviso', 'msg' => 'La mesa que intentas editar no existe.'];
+            header('Location: mesas.php');
+            exit;
+        }
+    }
+} catch (Throwable $ex) {
+    error_log('[Beanora] formulario-mesas: ' . $ex->getMessage());
+    $errorCarga = 'No se pudo conectar con la base de datos. Intenta de nuevo en unos minutos.';
 }
 
 $datos = [
@@ -66,52 +60,24 @@ $datos = [
     'estatus'              => $mesaActual['estatus'] ?? '1',
 ];
 
-/* ---------- Guardado + validaciones (el servidor es la autoridad) ---------- */
-$errores = [];
-$exito   = '';
-
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $cod     = strtoupper(trim($_POST['cod_mesa'] ?? ''));
-    $mesero  = trim($_POST['fk_usuario_encargado'] ?? '');
-    $estatus = isset($_POST['estatus']) ? '1' : '0';
-
-    // cod_mesa: obligatorio, máx. 10 caracteres, único
-    if ($cod === '') {
-        $errores['cod_mesa'] = 'El código de la mesa es obligatorio.';
-    } elseif (mb_strlen($cod) > 10) {
-        $errores['cod_mesa'] = 'El código no puede pasar de 10 caracteres.';
-    } else {
-        foreach ($mesasEjemplo as $pk => $m) {   // TODO BD: SELECT 1 FROM mesas WHERE cod_mesa = ? AND pk_mesa <> ?
-            if ($pk !== $id && strcasecmp($m['cod_mesa'], $cod) === 0) {
-                $errores['cod_mesa'] = "El código $cod ya está registrado en otra mesa.";
-                break;
-            }
-        }
-    }
-
-    // fk_usuario_encargado: vacío = NULL (sin asignar); si viene, debe ser un usuario con rol mesero
-    $mesero = ($mesero === '') ? null : (int)$mesero;
-    if ($mesero !== null && !isset($meseros[$mesero])) {
-        $errores['fk_usuario_encargado'] = 'Selecciona un mesero válido.';
-    }
-
-    $datos = ['cod_mesa' => $cod, 'fk_usuario_encargado' => $mesero ?? '', 'estatus' => $estatus];
-
-    if (!$errores) {
-        /* TODO BD:
-         *   nueva  -> INSERT INTO mesas (cod_mesa, fk_usuario_encargado, estatus) VALUES (?, ?, ?)   -- estado = 'libre' por defecto
-         *   editar -> UPDATE mesas SET cod_mesa = ?, fk_usuario_encargado = ?, estatus = ? WHERE pk_mesa = ?
-         * Después: header('Location: mesas.php'); exit;
-         */
-        $exito = $modoEdicion ? "Mesa $cod actualizada correctamente." : "Mesa $cod registrada correctamente.";
-        if (!$modoEdicion) {
-            $datos = ['cod_mesa' => '', 'fk_usuario_encargado' => '', 'estatus' => '1'];
-        }
-    }
+/* ---------- Si el servidor rechazó el envío anterior, se reponen los datos y se muestran los errores ---------- */
+$errores      = [];
+$errorGeneral = '';
+if (isset($_SESSION['mesa_form']) && (int) ($_SESSION['mesa_form']['id'] ?? -1) === $id) {
+    $rebote       = $_SESSION['mesa_form'];
+    $errores      = $rebote['errores'] ?? [];
+    $errorGeneral = $rebote['general'] ?? '';
+    $datos        = array_merge($datos, $rebote['old'] ?? []);
 }
+unset($_SESSION['mesa_form']);
 
-$titulo = $modoEdicion ? 'Editar Mesa' : 'Nueva Mesa';
+$titulo       = $modoEdicion ? 'Editar Mesa' : 'Nueva Mesa';
 $estadoActual = $mesaActual['estado'] ?? 'libre';
+if (!isset($estadosMesa[$estadoActual])) {
+    $estadoActual = 'libre';
+}
+$codTitulo = (string) ($mesaActual['cod_mesa'] ?? '');
+$e = fn($v) => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
 ?>
 <!DOCTYPE html>
 <html lang="es">
@@ -148,7 +114,7 @@ $estadoActual = $mesaActual['estado'] ?? 'libre';
                     <i class="bi bi-arrow-left"></i> Volver al Tablero de Mesas
                 </a>
                 <h1 class="bn-titulo">
-                    <?= htmlspecialchars($titulo) ?><?= $modoEdicion ? ' <span class="bn-form-cod">' . htmlspecialchars($mesaActual['cod_mesa']) . '</span>' : '' ?>
+                    <?= htmlspecialchars($titulo) ?><?= ($modoEdicion && $codTitulo !== '') ? ' <span class="bn-form-cod">' . $e($codTitulo) . '</span>' : '' ?>
                 </h1>
                 <p class="bn-subtitulo">
                     <?= $modoEdicion
@@ -158,8 +124,19 @@ $estadoActual = $mesaActual['estado'] ?? 'libre';
             </div>
         </div>
 
+        <?php if ($errorCarga): ?>
+            <div class="alert alert-danger" role="alert"><?= $e($errorCarga) ?></div>
+        <?php endif; ?>
+
         <!-- ================= Formulario ================= -->
-        <form id="formMesa" method="post" novalidate class="bn-card bn-form-card">
+        <form id="formMesa" method="post" action="../acciones/mesa_guardar.php" novalidate class="bn-card bn-form-card">
+            <?= csrf_campo() ?>
+            <input type="hidden" name="id" value="<?= (int) $id ?>">
+
+            <?php if ($errorGeneral): ?>
+                <div class="alert alert-danger rounded-0 mb-0" role="alert"><?= $e($errorGeneral) ?></div>
+            <?php endif; ?>
+
             <div class="p-3 p-md-4">
                 <div class="row g-3 g-md-4">
 
@@ -190,7 +167,8 @@ $estadoActual = $mesaActual['estado'] ?? 'libre';
                         <div class="bn-ayuda">Solo aparecen usuarios con rol mesero.</div>
                     </div>
 
-                    <!-- Estatus -->
+                    <?php if ($modoEdicion): ?>
+                    <!-- Estatus (solo al editar: una mesa nueva siempre nace Disponible) -->
                     <div class="col-12">
                         <span class="bn-label">Estatus de la mesa</span>
                         <div class="bn-estatus-box d-flex align-items-center justify-content-between gap-3">
@@ -222,6 +200,7 @@ $estadoActual = $mesaActual['estado'] ?? 'libre';
                             <?php endif; ?>
                         </div>
                     </div>
+                    <?php endif; ?>
 
                 </div>
             </div>
@@ -238,20 +217,15 @@ $estadoActual = $mesaActual['estado'] ?? 'libre';
     </main>
 </div>
 
-<!-- Avisos -->
-<div class="bn-toasts" id="toasts" aria-live="polite"></div>
-
 <!-- Bootstrap JS -->
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 <script>
     const formEl   = document.getElementById('formMesa');
     const codEl    = document.getElementById('codMesa');
     const codErr   = document.getElementById('codMesaError');
-    const switchEl = document.getElementById('estatus');
+    const switchEl = document.getElementById('estatus');        // solo existe al editar
     const textoEl  = document.getElementById('estatusTexto');
     const notaEl   = document.getElementById('notaFuera');
-
-    const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
     /* ---------- Código: siempre en mayúsculas y sin espacios ---------- */
     codEl.addEventListener('input', () => {
@@ -259,7 +233,7 @@ $estadoActual = $mesaActual['estado'] ?? 'libre';
         codEl.classList.remove('is-invalid');
     });
 
-    /* ---------- Interruptor de estatus ---------- */
+    /* ---------- Interruptor de estatus (solo al editar) ---------- */
     function actualizarEstatus() {
         const activo = switchEl.checked;
         textoEl.textContent = activo ? 'Disponible' : 'Fuera de servicio';
@@ -267,15 +241,18 @@ $estadoActual = $mesaActual['estado'] ?? 'libre';
         textoEl.classList.toggle('off', !activo);
         notaEl.classList.toggle('d-none', activo);
     }
-    switchEl.addEventListener('change', actualizarEstatus);
-    actualizarEstatus();
+    if (switchEl) {
+        switchEl.addEventListener('change', actualizarEstatus);
+        actualizarEstatus();
+    }
 
     /* ---------- Validación en el navegador (el servidor vuelve a validar) ---------- */
     formEl.addEventListener('submit', e => {
         const cod = codEl.value.trim();
         let error = '';
-        if (cod === '')          error = 'El código de la mesa es obligatorio.';
+        if (cod === '')           error = 'El código de la mesa es obligatorio.';
         else if (cod.length > 10) error = 'El código no puede pasar de 10 caracteres.';
+        else if (!/^[A-Z0-9][A-Z0-9-]*$/.test(cod)) error = 'Usa solo letras, números y guion (ej. M-01).';
 
         codEl.classList.toggle('is-invalid', !!error);
         if (error) {
@@ -284,21 +261,6 @@ $estadoActual = $mesaActual['estado'] ?? 'libre';
             codEl.focus();
         }
     });
-
-    /* ---------- Aviso de éxito ---------- */
-    function avisar(texto) {
-        const t = document.createElement('div');
-        t.className = 'bn-toast';
-        t.innerHTML = `<i class="bi bi-check-circle-fill"></i><span>${esc(texto)}</span>`;
-        document.getElementById('toasts').appendChild(t);
-        setTimeout(() => {
-            t.classList.add('saliendo');
-            setTimeout(() => t.remove(), 300);
-        }, 3500);
-    }
-    <?php if ($exito): ?>
-    avisar(<?= json_encode($exito, JSON_UNESCAPED_UNICODE) ?>);
-    <?php endif; ?>
 </script>
 </body>
 </html>
