@@ -11,17 +11,10 @@
  * métodos con historial se DESACTIVAN (estatus = '0'), no se borran.
  */
 
-require_once __DIR__ . '/../../includes/csrf.php';   // inicia la sesión y da csrf_token()
+require_once __DIR__ . '/../../includes/auth.php';   // sesión iniciada (si no, manda al login)
+require_once __DIR__ . '/../../includes/csrf.php';   // csrf_token()
 
-// TODO auth: cuando exista includes/auth.php, cambiar este bloque por su función.
-if (empty($_SESSION['pk_usuario'])) {
-    header('Location: login.php');
-    exit;
-}
-if (($_SESSION['rol'] ?? '') !== 'admin') {
-    http_response_code(403);
-    exit('Acceso denegado.');
-}
+requerirRol(['admin']);   // debe ir ANTES de imprimir cualquier HTML
 
 $paginaActual = 'metodos-pagos'; // por si el sidebar marca el ítem activo con esta variable
 
