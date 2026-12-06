@@ -19,13 +19,16 @@ function redirigir(array $flash = []): void
     exit;
 }
 
-// 1) Sesión y rol.
-// TODO auth: cuando exista includes/auth.php, cambiar este bloque por su función.
-if (empty($_SESSION['pk_usuario']) || ($_SESSION['rol'] ?? '') !== 'admin') {
+// 1) Sesión y rol. El login guarda $_SESSION['usuario'] = ['id' => ..., 'rol' => ..., ...]
+if (empty($_SESSION['usuario']['id'])) {
+    header('Location: ../paginas/login.php');
+    exit;
+}
+if (($_SESSION['usuario']['rol'] ?? '') !== 'admin') {
     http_response_code(403);
     exit('Acceso denegado.');
 }
-$idUsuario = (int) $_SESSION['pk_usuario'];
+$idUsuario = (int) $_SESSION['usuario']['id'];
 
 // 2) Solo POST (nunca un GET que modifique datos).
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
