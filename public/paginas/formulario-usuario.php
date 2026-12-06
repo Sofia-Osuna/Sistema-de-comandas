@@ -1,36 +1,54 @@
 <?php
-// Cuando exista auth.php, descomentar:
-// require_once __DIR__ . '/../../includes/auth.php';
-// requerirRol(['admin']);
+require_once __DIR__ . '/../../includes/auth.php';
+requerirRol(['admin']);
+require_once __DIR__ . '/../../modelos/Usuario.php';
 
 $id        = isset($_GET['id']) ? (int) $_GET['id'] : 0;
 $esEdicion = $id > 0;
 
-// Datos de ejemplo (después vendrán de modelos/Usuario.php con PDO)
-$ejemplos = [
-    1 => ['nombre' => 'Sofía Mendoza',    'correo' => 'admin@beanora.com',    'rol' => 'Admin',  'activo' => true],
-    2 => ['nombre' => 'Carlos Morales',   'correo' => 'carlos.m@beanora.com', 'rol' => 'Mesero', 'activo' => true],
-    3 => ['nombre' => 'Ana Ruiz',         'correo' => 'ana.r@beanora.com',    'rol' => 'Mesero', 'activo' => true],
-    4 => ['nombre' => 'Chef Mateo Silva', 'correo' => 'cocina@beanora.com',   'rol' => 'Cocina', 'activo' => true],
-    5 => ['nombre' => 'Lucía Fernández',  'correo' => 'lucia.f@beanora.com',  'rol' => 'Cajero', 'activo' => false],
-];
+$roles = Usuario::listarRoles();
 
 // Valores por defecto para "Nuevo usuario"
-$usuario = ['nombre' => '', 'correo' => '', 'rol' => 'Mesero', 'activo' => true];
+$usuario = [
+    'nombres'          => '',
+    'apellido_paterno' => '',
+    'apellido_materno' => '',
+    'correo'           => '',
+    'fk_rol'           => (int) ($roles[0]['pk_rol'] ?? 1),
+    'activo'           => true,
+];
 
-if ($esEdicion && isset($ejemplos[$id])) {
-    $usuario = $ejemplos[$id];
+if ($esEdicion) {
+    $fila = Usuario::obtenerPorId($id);
+
+    if (!$fila) {
+        $_SESSION['usuario_error'] = 'El usuario no existe.';
+        header('Location: usuarios.php');
+        exit;
+    }
+
+    $usuario = [
+        'nombres'          => (string) ($fila['nombres'] ?? ''),
+        'apellido_paterno' => (string) ($fila['apellido_paterno'] ?? ''),
+        'apellido_materno' => (string) ($fila['apellido_materno'] ?? ''),
+        'correo'           => (string) ($fila['correo'] ?? ''),
+        'fk_rol'           => (int) ($fila['fk_rol'] ?? 1),
+        'activo'           => (string) ($fila['estatus'] ?? '1') === '1',
+    ];
 }
 
-$roles  = ['Admin', 'Mesero', 'Cocina', 'Cajero'];
+$mensajeError = $_SESSION['usuario_error'] ?? null;
+unset($_SESSION['usuario_error']);
+
 $titulo = $esEdicion ? 'Editar Usuario' : 'Nuevo Usuario';
+$e = fn($v) => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
 ?>
 <!DOCTYPE html>
 <html lang="es">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title><?= $titulo ?> | Beanora</title>
+    <title><?= $e($titulo) ?> | Beanora</title>
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -55,13 +73,20 @@ $titulo = $esEdicion ? 'Editar Usuario' : 'Nuevo Usuario';
             <a href="usuarios.php" class="volver d-inline-flex align-items-center gap-2 mb-2">
                 <i class="bi bi-arrow-left"></i> Volver a usuarios
             </a>
-            <h1 class="titulo-pagina mb-1"><?= $titulo ?></h1>
+            <h1 class="titulo-pagina mb-1"><?= $e($titulo) ?></h1>
             <p class="form-subtitulo mb-4">
                 <?= $esEdicion ? 'Actualiza los datos y permisos de este usuario.' : 'Crea las credenciales y asigna un rol al personal.' ?>
             </p>
 
-            <!-- Formulario (solo diseño: todavía no envía nada) -->
-            <form id="formUsuario" class="form-card needs-validation" action="#" method="POST" novalidate>
+            <?php if ($mensajeError): ?>
+                <div class="alert alert-danger d-flex align-items-center gap-2 mb-4" role="alert">
+                    <i class="bi bi-exclamation-triangle-fill"></i>
+                    <div><?= $e($mensajeError) ?></div>
+                </div>
+            <?php endif; ?>
+
+            <form id="formUsuario" class="form-card needs-validation" action="../acciones/usuario_acciones.php" method="POST" novalidate>
+                <input type="hidden" name="accion" value="guardar">
                 <input type="hidden" name="id" value="<?= $id ?>">
 
                 <div class="form-cuerpo">
@@ -71,17 +96,35 @@ $titulo = $esEdicion ? 'Editar Usuario' : 'Nuevo Usuario';
 
                         <section class="form-seccion">
                             <h2 class="form-seccion-titulo">Datos personales</h2>
+
                             <div class="mb-3">
-                                <label for="nombre" class="form-etiqueta">Nombre completo</label>
-                                <input type="text" class="form-control" id="nombre" name="nombre"
-                                       value="<?= htmlspecialchars($usuario['nombre']) ?>"
-                                       placeholder="Ej. Ana Ruiz" autocomplete="off" required>
+                                <label for="nombres" class="form-etiqueta">Nombre(s)</label>
+                                <input type="text" class="form-control" id="nombres" name="nombres"
+                                       value="<?= $e($usuario['nombres']) ?>" maxlength="50"
+                                       placeholder="Ej. Ana" autocomplete="off" required>
                                 <div class="invalid-feedback">Escribe el nombre del usuario.</div>
                             </div>
+
+                            <div class="form-fila-2 mb-3">
+                                <div>
+                                    <label for="apellido_paterno" class="form-etiqueta">Apellido paterno</label>
+                                    <input type="text" class="form-control" id="apellido_paterno" name="apellido_paterno"
+                                           value="<?= $e($usuario['apellido_paterno']) ?>" maxlength="40"
+                                           placeholder="Ej. Ruiz" autocomplete="off" required>
+                                    <div class="invalid-feedback">Escribe el apellido paterno.</div>
+                                </div>
+                                <div>
+                                    <label for="apellido_materno" class="form-etiqueta">Apellido materno <span class="text-lowercase fw-normal text-muted">(opcional)</span></label>
+                                    <input type="text" class="form-control" id="apellido_materno" name="apellido_materno"
+                                           value="<?= $e($usuario['apellido_materno']) ?>" maxlength="40"
+                                           placeholder="Opcional" autocomplete="off">
+                                </div>
+                            </div>
+
                             <div>
                                 <label for="correo" class="form-etiqueta">Correo electrónico</label>
                                 <input type="email" class="form-control" id="correo" name="correo"
-                                       value="<?= htmlspecialchars($usuario['correo']) ?>"
+                                       value="<?= $e($usuario['correo']) ?>" maxlength="100"
                                        placeholder="usuario@beanora.com" autocomplete="off" required>
                                 <div class="invalid-feedback">Escribe un correo válido.</div>
                             </div>
@@ -90,10 +133,13 @@ $titulo = $esEdicion ? 'Editar Usuario' : 'Nuevo Usuario';
                         <section class="form-seccion">
                             <h2 class="form-seccion-titulo">Rol</h2>
                             <div class="roles-grid">
-                                <?php foreach ($roles as $r): $k = strtolower($r); ?>
-                                    <input type="radio" class="btn-check" name="rol" id="rol-<?= $k ?>"
-                                           value="<?= $r ?>" <?= $usuario['rol'] === $r ? 'checked' : '' ?> required>
-                                    <label class="opcion-rol" for="rol-<?= $k ?>"><?= $r ?></label>
+                                <?php foreach ($roles as $r):
+                                    $rolId = (int) $r['pk_rol'];
+                                    $rolTexto = ucfirst((string) $r['rol']);
+                                ?>
+                                    <input type="radio" class="btn-check" name="fk_rol" id="rol-<?= $rolId ?>"
+                                           value="<?= $rolId ?>" <?= $usuario['fk_rol'] === $rolId ? 'checked' : '' ?> required>
+                                    <label class="opcion-rol" for="rol-<?= $rolId ?>"><?= $e($rolTexto) ?></label>
                                 <?php endforeach; ?>
                             </div>
                         </section>
@@ -110,7 +156,7 @@ $titulo = $esEdicion ? 'Editar Usuario' : 'Nuevo Usuario';
                                 <label for="password" class="form-etiqueta">Contraseña</label>
                                 <div class="campo-pass">
                                     <input type="password" class="form-control" id="password" name="password"
-                                           minlength="8" autocomplete="new-password"
+                                           minlength="8" maxlength="72" autocomplete="new-password"
                                            placeholder="Mínimo 8 caracteres" <?= $esEdicion ? '' : 'required' ?>>
                                     <button type="button" class="btn-ojo" data-ver-pass="password" aria-label="Mostrar contraseña">
                                         <i class="bi bi-eye"></i>
@@ -126,7 +172,7 @@ $titulo = $esEdicion ? 'Editar Usuario' : 'Nuevo Usuario';
                                 <label for="confirmar" class="form-etiqueta">Confirmar contraseña</label>
                                 <div class="campo-pass">
                                     <input type="password" class="form-control" id="confirmar" name="confirmar"
-                                           autocomplete="new-password" placeholder="Repite la contraseña"
+                                           maxlength="72" autocomplete="new-password" placeholder="Repite la contraseña"
                                            <?= $esEdicion ? '' : 'required' ?>>
                                     <button type="button" class="btn-ojo" data-ver-pass="confirmar" aria-label="Mostrar contraseña">
                                         <i class="bi bi-eye"></i>
@@ -184,9 +230,15 @@ $titulo = $esEdicion ? 'Editar Usuario' : 'Nuevo Usuario';
         conf.addEventListener('input', validarCoincidencia);
 
         form.addEventListener('submit', function (e) {
-            e.preventDefault(); // Solo diseño: no envía nada todavía
+            ['nombres', 'apellido_paterno', 'apellido_materno', 'correo'].forEach(function (id) {
+                const el = document.getElementById(id);
+                if (el) el.value = el.value.trim();
+            });
             validarCoincidencia();
             form.classList.add('was-validated');
+            if (!form.checkValidity()) {
+                e.preventDefault();
+            }
         });
     })();
 </script>
