@@ -1,73 +1,174 @@
 <?php
 /**
  * Beanora - Dashboard (Resumen del Día)
- * Ubicación: public/dashboard.php
- *
- * Los datos de abajo son de ejemplo (los mismos de la maqueta).
- * Sustitúyelos por consultas a la base de datos cuando tengas los modelos.
+ * Ubicación: public/paginas/dashboard.php
  */
 
-$paginaActual = 'dashboard'; // por si el sidebar marca el ítem activo con esta variable
+require_once __DIR__ . '/../../includes/auth.php';
+require_once __DIR__ . '/../../modelos/ModeloSP.php';
+
+$paginaActual = 'dashboard';
 
 /* ---------- Fecha en español ---------- */
 $meses  = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
 $hoyStr = date('j') . ' de ' . ucfirst($meses[(int)date('n') - 1]) . ', ' . date('Y');
 
-/* ---------- Datos de ejemplo ---------- */
-$alerta = [
-    'mesa'   => 4,
-    'minutos'=> 42,
-    'mesero' => 'Carlos Morales',
+/* ---------- Valores por defecto ---------- */
+$alerta           = null;
+$ventasHoy        = 0.0;
+$ventasAyer       = 0.0;
+$pedidosActivos   = 0;
+$enCocina         = 0;
+$listos           = 0;
+$mesasOcupadas    = 0;
+$totalMesas       = 0;
+$masVendidoNombre = 'Sin ventas hoy';
+$masVendidoCant   = 0;
+$ultimosPedidos   = [];
+$promedioPrep     = 0;
+
+$ventasHora = [
+    'etiquetas' => ['08:00', '10:00', '12:00', '14:00', '16:00', '18:00', '20:00'],
+    'valores'   => [0, 0, 0, 0, 0, 0, 0],
 ];
+
+try {
+    // 1. Ventas del día y ayer
+    $resVentas = ModeloSP::consultarUno('CALL dashboard_ventas_resumen()');
+    if ($resVentas) {
+        $ventasHoy  = (float) ($resVentas['ventas_hoy'] ?? 0);
+        $ventasAyer = (float) ($resVentas['ventas_ayer'] ?? 0);
+    }
+
+    // 2. Pedidos activos
+    $resPedidos = ModeloSP::consultarUno('CALL dashboard_pedidos_activos()');
+    if ($resPedidos) {
+        $pedidosActivos = (int) ($resPedidos['activos'] ?? 0);
+        $enCocina       = (int) ($resPedidos['en_cocina'] ?? 0);
+        $listos         = (int) ($resPedidos['listos'] ?? 0);
+    }
+
+    // 3. Mesas ocupadas
+    $resMesas = ModeloSP::consultarUno('CALL dashboard_mesas_resumen()');
+    if ($resMesas) {
+        $totalMesas    = (int) ($resMesas['total_mesas'] ?? 0);
+        $mesasOcupadas = (int) ($resMesas['ocupadas'] ?? 0);
+    }
+
+    // 4. Producto más vendido hoy
+    $top = ModeloSP::consultarUno('CALL dashboard_producto_mas_vendido()');
+    if ($top && (int) ($top['unidades'] ?? 0) > 0) {
+        $masVendidoNombre = (string) $top['producto'];
+        $masVendidoCant   = (int) $top['unidades'];
+    }
+
+    // 5. Alerta de mesa (a partir de 30 minutos)
+    $filaAlerta = ModeloSP::consultarUno('CALL dashboard_alerta_mesa(?)', [30]);
+    if ($filaAlerta) {
+        $meseroStr = trim((string) ($filaAlerta['mesero'] ?? ''));
+        $alerta = [
+            'mesa'    => (string) ($filaAlerta['cod_mesa'] ?? ''),
+            'minutos' => (int) ($filaAlerta['minutos'] ?? 0),
+            'mesero'  => $meseroStr !== '' ? $meseroStr : 'Sin asignar',
+        ];
+    }
+
+    // 6. Últimos 3 pedidos del día
+    $filasUltimos = ModeloSP::consultar('CALL dashboard_ultimos_pedidos(?)', [3]);
+    $mapEstado = [
+        'abierto'    => ['clase' => 'preparando', 'texto' => 'Abierto'],
+        'preparando' => ['clase' => 'preparando', 'texto' => 'Preparando'],
+        'listo'      => ['clase' => 'listo',      'texto' => 'Listo'],
+        'cuenta'     => ['clase' => 'cuenta',     'texto' => 'Esperando Cta.'],
+        'pagado'     => ['clase' => 'listo',      'texto' => 'Pagado'],
+        'cerrado'    => ['clase' => 'listo',      'texto' => 'Cerrado'],
+        'cancelado'  => ['clase' => 'cuenta',     'texto' => 'Cancelado'],
+    ];
+
+    foreach ($filasUltimos as $row) {
+        $estadoRaw = strtolower((string) ($row['estado'] ?? 'abierto'));
+        $est = $mapEstado[$estadoRaw] ?? ['clase' => 'preparando', 'texto' => ucfirst($estadoRaw)];
+        $meseroRaw = trim((string) ($row['mesero'] ?? ''));
+
+        $ultimosPedidos[] = [
+            'folio'  => !empty($row['cod_pedido']) ? (string) $row['cod_pedido'] : 'PED-' . (int) ($row['pk_pedido'] ?? 0),
+            'mesa'   => (string) ($row['cod_mesa'] ?? '-'),
+            'mesero' => ($meseroRaw !== '' && $meseroRaw !== '.') ? $meseroRaw : 'Personal',
+            'estado' => $est['clase'],
+            'texto'  => $est['texto'],
+            'total'  => (float) ($row['total'] ?? 0),
+        ];
+    }
+
+    // 7. Ventas por hora agrupadas en bloques de 2 horas (08:00 a 20:00)
+    $filasHoras = ModeloSP::consultar('CALL dashboard_ventas_por_hora()');
+    $porHora = [];
+    foreach ($filasHoras as $hRow) {
+        $porHora[(int) $hRow['hora']] = (float) $hRow['total'];
+    }
+
+    $bloques = [8, 10, 12, 14, 16, 18, 20];
+    $valoresBloques = [];
+    foreach ($bloques as $hInicio) {
+        $valoresBloques[] = round(($porHora[$hInicio] ?? 0) + ($porHora[$hInicio + 1] ?? 0), 2);
+    }
+    $ventasHora['valores'] = $valoresBloques;
+
+} catch (Throwable $e) {
+    // Mantiene valores por defecto si aún no hay datos o falla algún SP
+}
+
+/* ---------- Variación vs ayer y ocupación ---------- */
+if ($ventasAyer > 0) {
+    $diffPct       = (($ventasHoy - $ventasAyer) / $ventasAyer) * 100;
+    $signo         = $diffPct >= 0 ? '+' : '';
+    $claseVar      = $diffPct >= 0 ? 'ok' : 'aviso';
+    $flecha        = $diffPct >= 0 ? 'bi-arrow-up' : 'bi-arrow-down';
+    $detalleVentas = '<i class="bi ' . $flecha . '"></i> ' . $signo . number_format($diffPct, 1) . '% vs ayer';
+} else {
+    $claseVar      = 'info';
+    $detalleVentas = $ventasHoy > 0 ? 'Primer día con ventas registradas' : 'Sin ventas anteriores';
+}
+
+$ocupacionPct = $totalMesas > 0 ? round(($mesasOcupadas / $totalMesas) * 100) : 0;
 
 $tarjetas = [
     [
-        'titulo' => 'Ventas del Día',
-        'valor'  => '$12,450.00',
-        'detalle'=> '<i class="bi bi-arrow-up"></i> +14.5% vs ayer',
-        'clase'  => 'ok',
-        'icono'  => 'bi-currency-dollar',
-        'tono'   => 'verde',
+        'titulo'  => 'Ventas del Día',
+        'valor'   => '$' . number_format($ventasHoy, 2),
+        'detalle' => $detalleVentas,
+        'clase'   => $claseVar,
+        'icono'   => 'bi-currency-dollar',
+        'tono'    => 'verde',
     ],
     [
-        'titulo' => 'Pedidos Activos',
-        'valor'  => '8',
-        'detalle'=> '3 en cocina / 5 listos',
-        'clase'  => 'aviso',
-        'icono'  => 'bi-bell',
-        'tono'   => 'ambar',
+        'titulo'  => 'Pedidos Activos',
+        'valor'   => (string) $pedidosActivos,
+        'detalle' => $enCocina . ' en cocina / ' . $listos . ' listos',
+        'clase'   => 'aviso',
+        'icono'   => 'bi-bell',
+        'tono'    => 'ambar',
     ],
     [
-        'titulo' => 'Mesas Ocupadas',
-        'valor'  => '6 / 12',
-        'detalle'=> '50% de ocupación',
-        'clase'  => 'info',
-        'icono'  => 'bi-people',
-        'tono'   => 'indigo',
+        'titulo'  => 'Mesas Ocupadas',
+        'valor'   => $mesasOcupadas . ' / ' . $totalMesas,
+        'detalle' => $ocupacionPct . '% de ocupación',
+        'clase'   => 'info',
+        'icono'   => 'bi-people',
+        'tono'    => 'indigo',
     ],
     [
-        'titulo' => 'Más Vendido',
-        'valor'  => 'Latte Avellana',
-        'detalle'=> '45 unidades hoy',
-        'clase'  => 'acento',
-        'icono'  => 'bi-cup-hot',
-        'tono'   => 'ambar',
+        'titulo'      => 'Más Vendido',
+        'valor'       => $masVendidoNombre,
+        'detalle'     => $masVendidoCant . ' unidades hoy',
+        'clase'       => 'acento',
+        'icono'       => 'bi-cup-hot',
+        'tono'        => 'ambar',
         'valor_chico' => true,
     ],
 ];
 
-$ultimosPedidos = [
-    ['folio' => 'PED-104', 'mesa' => 4, 'mesero' => 'Carlos M.', 'estado' => 'preparando', 'texto' => 'Preparando',      'total' => 340.00],
-    ['folio' => 'PED-103', 'mesa' => 2, 'mesero' => 'Ana R.',    'estado' => 'listo',      'texto' => 'Listo',           'total' => 185.00],
-    ['folio' => 'PED-102', 'mesa' => 8, 'mesero' => 'Luis G.',   'estado' => 'cuenta',     'texto' => 'Esperando Cta.',  'total' => 520.00],
-];
-
-$ventasHora = [
-    'etiquetas' => ['08:00', '10:00', '12:00', '14:00', '16:00', '18:00', '20:00'],
-    'valores'   => [1200, 2400, 3800, 2650, 1800, 2900, 1400],
-];
-
-$promedioPrep = 14; // minutos
+$e = fn($v) => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
 ?>
 <!DOCTYPE html>
 <html lang="es">
@@ -76,23 +177,14 @@ $promedioPrep = 14; // minutos
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Beanora - Dashboard</title>
 
-    <!-- Bootstrap 5 + Bootstrap Icons -->
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
 
-    <!-- Fuentes -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&display=swap" rel="stylesheet">
 
-    <!-- Estilos del proyecto -->
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
-<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="../assets/css/style.css">
-
+    <link rel="stylesheet" href="../assets/css/style.css">
 </head>
 <body>
 
@@ -110,27 +202,29 @@ $promedioPrep = 14; // minutos
             </div>
             <span class="bn-contador align-self-start">
                 <i class="bi bi-calendar3" style="color: var(--acento);"></i>
-                <?= htmlspecialchars($hoyStr) ?>
+                <?= $e($hoyStr) ?>
             </span>
         </div>
 
         <!-- ================= Alerta de espera (HU-04) ================= -->
-        <div class="bn-alerta d-flex flex-column flex-sm-row align-items-sm-center justify-content-between gap-3 p-3 mb-4" role="alert">
-            <div class="d-flex align-items-start gap-3">
-                <div class="bn-alerta-icono">
-                    <i class="bi bi-exclamation-triangle-fill"></i>
+        <?php if ($alerta): ?>
+            <div class="bn-alerta d-flex flex-column flex-sm-row align-items-sm-center justify-content-between gap-3 p-3 mb-4" role="alert">
+                <div class="d-flex align-items-start gap-3">
+                    <div class="bn-alerta-icono">
+                        <i class="bi bi-exclamation-triangle-fill"></i>
+                    </div>
+                    <div>
+                        <h2 class="bn-alerta-titulo">Alerta de Atención en Mesas</h2>
+                        <p class="bn-alerta-texto mb-0">
+                            Mesa <?= $e($alerta['mesa']) ?> lleva <strong><?= (int) $alerta['minutos'] ?> min</strong>
+                            sin registrar nuevos pedidos o atención.
+                            Mesero asignado: <strong><?= $e($alerta['mesero']) ?></strong>.
+                        </p>
+                    </div>
                 </div>
-                <div>
-                    <h2 class="bn-alerta-titulo">Alerta de Atención en Mesas</h2>
-                    <p class="bn-alerta-texto mb-0">
-                        Mesa <?= (int)$alerta['mesa'] ?> lleva <strong><?= (int)$alerta['minutos'] ?> min</strong>
-                        sin registrar nuevos pedidos o atención.
-                        Mesero asignado: <strong><?= htmlspecialchars($alerta['mesero']) ?></strong>.
-                    </p>
-                </div>
+                <a href="mesas.php" class="bn-btn bn-btn-alerta flex-shrink-0 text-decoration-none">Ver Mesa</a>
             </div>
-            <a href="paginas/mesas.php" class="bn-btn bn-btn-alerta flex-shrink-0 text-decoration-none">Ver Mesa</a>
-        </div>
+        <?php endif; ?>
 
         <!-- ================= Tarjetas de resumen (HU-03) ================= -->
         <div class="row g-3 g-xl-4 mb-4">
@@ -138,14 +232,14 @@ $promedioPrep = 14; // minutos
                 <div class="col-12 col-sm-6 col-xl-3">
                     <div class="bn-card bn-stat h-100 p-3 p-xl-4 d-flex align-items-center justify-content-between gap-3">
                         <div class="min-w-0">
-                            <p class="bn-stat-etiqueta mb-1"><?= htmlspecialchars($t['titulo']) ?></p>
+                            <p class="bn-stat-etiqueta mb-1"><?= $e($t['titulo']) ?></p>
                             <h3 class="bn-stat-valor <?= !empty($t['valor_chico']) ? 'bn-stat-valor-chico text-truncate' : '' ?> mb-1">
-                                <?= htmlspecialchars($t['valor']) ?>
+                                <?= $e($t['valor']) ?>
                             </h3>
-                            <p class="bn-stat-detalle bn-stat-<?= $t['clase'] ?> mb-0"><?= $t['detalle'] ?></p>
+                            <p class="bn-stat-detalle bn-stat-<?= $e($t['clase']) ?> mb-0"><?= $t['detalle'] ?></p>
                         </div>
-                        <div class="bn-stat-icono bn-tono-<?= $t['tono'] ?>">
-                            <i class="bi <?= $t['icono'] ?>"></i>
+                        <div class="bn-stat-icono bn-tono-<?= $e($t['tono']) ?>">
+                            <i class="bi <?= $e($t['icono']) ?>"></i>
                         </div>
                     </div>
                 </div>
@@ -160,7 +254,7 @@ $promedioPrep = 14; // minutos
                 <div class="bn-card h-100 p-3 p-md-4">
                     <div class="d-flex align-items-center justify-content-between mb-3">
                         <h2 class="bn-card-titulo">Ventas por Hora</h2>
-                        <span class="bn-en-vivo"><span class="punto"></span> Actualizado hace 5 min</span>
+                        <span class="bn-en-vivo"><span class="punto"></span> Datos del día</span>
                     </div>
                     <div class="bn-grafica">
                         <canvas id="salesHourlyChart"></canvas>
@@ -173,27 +267,33 @@ $promedioPrep = 14; // minutos
                 <div class="bn-card h-100 p-3 p-md-4 d-flex flex-column">
                     <div class="d-flex align-items-center justify-content-between mb-3">
                         <h2 class="bn-card-titulo">Últimos Pedidos</h2>
-                        <a href="paginas/pedidos.php" class="enlace-acento">Ver todos</a>
+                        <a href="pedidos.php" class="enlace-acento">Ver todos</a>
                     </div>
 
                     <div class="d-flex flex-column gap-2">
-                        <?php foreach ($ultimosPedidos as $p): ?>
-                            <div class="bn-pedido-mini d-flex align-items-center justify-content-between gap-2">
-                                <div>
-                                    <span class="bn-num-pedido small">#<?= htmlspecialchars($p['folio']) ?></span>
-                                    <p class="small mb-0" style="color: var(--texto-suave);">
-                                        Mesa <?= (int)$p['mesa'] ?> • <?= htmlspecialchars($p['mesero']) ?>
-                                    </p>
+                        <?php if (empty($ultimosPedidos)): ?>
+                            <p class="text-muted small mb-0 py-3 text-center">No hay pedidos registrados hoy.</p>
+                        <?php else: ?>
+                            <?php foreach ($ultimosPedidos as $p): ?>
+                                <div class="bn-pedido-mini d-flex align-items-center justify-content-between gap-2">
+                                    <div>
+                                        <span class="bn-num-pedido small">#<?= $e($p['folio']) ?></span>
+                                        <p class="small mb-0" style="color: var(--texto-suave);">
+                                            Mesa <?= $e($p['mesa']) ?> • <?= $e($p['mesero']) ?>
+                                        </p>
+                                    </div>
+                                    <span class="bn-estado bn-estado-<?= $e($p['estado']) ?>"><?= $e($p['texto']) ?></span>
+                                    <span class="fw-bold small" style="color: var(--verde);">$<?= number_format((float) $p['total'], 2) ?></span>
                                 </div>
-                                <span class="bn-estado bn-estado-<?= $p['estado'] ?>"><?= htmlspecialchars($p['texto']) ?></span>
-                                <span class="fw-bold small" style="color: var(--verde);">$<?= number_format($p['total'], 2) ?></span>
-                            </div>
-                        <?php endforeach; ?>
+                            <?php endforeach; ?>
+                        <?php endif; ?>
                     </div>
 
-                    <div class="mt-auto pt-3 text-center small border-top" style="color: var(--texto-suave); border-color: var(--borde) !important;">
-                        Promedio de preparación hoy: <strong><?= (int)$promedioPrep ?> min</strong>
-                    </div>
+                    <?php if ($promedioPrep > 0): ?>
+                        <div class="mt-auto pt-3 text-center small border-top" style="color: var(--texto-suave); border-color: var(--borde) !important;">
+                            Promedio de preparación hoy: <strong><?= (int) $promedioPrep ?> min</strong>
+                        </div>
+                    <?php endif; ?>
                 </div>
             </div>
 
@@ -201,7 +301,6 @@ $promedioPrep = 14; // minutos
     </main>
 </div>
 
-<!-- Bootstrap JS + Chart.js -->
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
 <script>

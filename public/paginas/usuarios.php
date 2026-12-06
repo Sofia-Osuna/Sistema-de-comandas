@@ -1,16 +1,15 @@
 <?php
-// Cuando exista auth.php, descomentar:
-// require_once __DIR__ . '/../../includes/auth.php';
-// requerirRol(['admin']);
+require_once __DIR__ . '/../../includes/auth.php';
+requerirRol(['admin']);
+require_once __DIR__ . '/../../modelos/Usuario.php';
 
-// Datos de ejemplo (después vendrán de modelos/Usuario.php con PDO)
-$usuarios = [
-    ['id' => 1, 'nombre' => 'Sofía Mendoza',    'correo' => 'admin@beanora.com',    'rol' => 'Admin',  'estado' => 'activo',    'acceso' => 'Hace 2 min'],
-    ['id' => 2, 'nombre' => 'Carlos Morales',   'correo' => 'carlos.m@beanora.com', 'rol' => 'Mesero', 'estado' => 'activo',    'acceso' => 'Hace 15 min'],
-    ['id' => 3, 'nombre' => 'Ana Ruiz',         'correo' => 'ana.r@beanora.com',    'rol' => 'Mesero', 'estado' => 'activo',    'acceso' => 'Hace 1 hora'],
-    ['id' => 4, 'nombre' => 'Chef Mateo Silva', 'correo' => 'cocina@beanora.com',   'rol' => 'Cocina', 'estado' => 'activo',    'acceso' => 'En línea'],
-    ['id' => 5, 'nombre' => 'Lucía Fernández',  'correo' => 'lucia.f@beanora.com',  'rol' => 'Cajero', 'estado' => 'bloqueado', 'acceso' => 'Ayer 19:30'],
-];
+$usuarios = Usuario::listar();
+
+$mensajeExito = $_SESSION['usuario_exito'] ?? null;
+$mensajeError = $_SESSION['usuario_error'] ?? null;
+unset($_SESSION['usuario_exito'], $_SESSION['usuario_error']);
+
+$e = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
 ?>
 <!DOCTYPE html>
 <html lang="es">
@@ -46,49 +45,91 @@ $usuarios = [
             </a>
         </div>
 
+        <?php if ($mensajeExito): ?>
+            <div class="alert alert-success d-flex align-items-center gap-2 mb-4" role="alert">
+                <i class="bi bi-check-circle-fill"></i>
+                <div><?= $e($mensajeExito) ?></div>
+            </div>
+        <?php endif; ?>
+
+        <?php if ($mensajeError): ?>
+            <div class="alert alert-danger d-flex align-items-center gap-2 mb-4" role="alert">
+                <i class="bi bi-exclamation-triangle-fill"></i>
+                <div><?= $e($mensajeError) ?></div>
+            </div>
+        <?php endif; ?>
+
         <!-- ================= TARJETAS (celular) ================= -->
         <div class="d-md-none">
-            <?php foreach ($usuarios as $u): ?>
+            <?php foreach ($usuarios as $u):
+                $nombreCompleto = trim($u['nombres'] . ' ' . $u['apellido_paterno'] . ' ' . ($u['apellido_materno'] ?? ''));
+                $estaBloqueado  = !empty($u['bloqueado_hasta']) && strtotime((string)$u['bloqueado_hasta']) > time();
+                $estaActivo     = (string)$u['estatus'] === '1';
+                $accesoTexto    = !empty($u['ultimo_acceso']) ? date('d/m/Y H:i', strtotime((string)$u['ultimo_acceso'])) : 'Sin acceso';
+                $rolTexto       = ucfirst((string)$u['rol']);
+                $rolClase       = strtolower((string)$u['rol']);
+                $idUsuario      = (int)$u['pk_usuario'];
+            ?>
                 <div class="card border-0 shadow-sm rounded-4 mb-3">
                     <div class="card-body p-4">
 
                         <div class="d-flex align-items-center gap-3 mb-3">
                             <span class="avatar-inicial">
-                                <?= htmlspecialchars(mb_strtoupper(mb_substr($u['nombre'], 0, 1))) ?>
+                                <?= $e(mb_strtoupper(mb_substr((string)$u['nombres'], 0, 1))) ?>
                             </span>
                             <div class="overflow-hidden">
-                                <div class="fw-semibold fs-5 text-truncate"><?= htmlspecialchars($u['nombre']) ?></div>
-                                <div class="text-secondary text-truncate"><?= htmlspecialchars($u['correo']) ?></div>
+                                <div class="fw-semibold fs-5 text-truncate"><?= $e($nombreCompleto) ?></div>
+                                <div class="text-secondary text-truncate"><?= $e($u['correo']) ?></div>
                             </div>
                         </div>
 
                         <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
-                            <span class="badge rounded-pill rol-<?= strtolower($u['rol']) ?>">
-                                <?= htmlspecialchars($u['rol']) ?>
+                            <span class="badge rounded-pill rol-<?= $e($rolClase) ?>">
+                                <?= $e($rolTexto) ?>
                             </span>
-                            <?php if ($u['estado'] === 'activo'): ?>
+                            <?php if ($estaBloqueado): ?>
+                                <span class="badge estado-bloqueado"><i class="bi bi-lock-fill"></i> BLOQUEADO</span>
+                            <?php elseif ($estaActivo): ?>
                                 <span class="badge estado-activo">ACTIVO</span>
                             <?php else: ?>
-                                <span class="badge estado-bloqueado"><i class="bi bi-lock-fill"></i> BLOQUEADO</span>
+                                <span class="badge bg-secondary">INACTIVO</span>
                             <?php endif; ?>
                             <span class="text-muted small ms-auto">
-                                <i class="bi bi-clock"></i> <?= htmlspecialchars($u['acceso']) ?>
+                                <i class="bi bi-clock"></i> <?= $e($accesoTexto) ?>
                             </span>
                         </div>
 
                         <div class="d-flex flex-wrap gap-2 border-top pt-3">
-                            <?php if ($u['estado'] === 'bloqueado'): ?>
-                                <button type="button" class="btn btn-warning flex-fill">
-                                    <i class="bi bi-key-fill"></i> Desbloquear
-                                </button>
+                            <?php if ($estaBloqueado): ?>
+                                <form action="../acciones/usuario_acciones.php" method="POST" class="flex-fill">
+                                    <input type="hidden" name="accion" value="desbloquear">
+                                    <input type="hidden" name="id" value="<?= $idUsuario ?>">
+                                    <button type="submit" class="btn btn-warning w-100">
+                                        <i class="bi bi-key-fill"></i> Desbloquear
+                                    </button>
+                                </form>
                             <?php endif; ?>
-                            <a href="formulario-usuario.php?id=<?= (int) $u['id'] ?>" class="btn btn-light flex-fill">
+
+                            <a href="formulario-usuario.php?id=<?= $idUsuario ?>" class="btn btn-light flex-fill">
                                 <i class="bi bi-pencil"></i> Editar
                             </a>
-                            <button type="button" class="btn btn-light flex-fill">Desactivar</button>
-                            <button type="button" class="btn btn-light" title="Restablecer contraseña">
-                                <i class="bi bi-arrow-counterclockwise"></i>
-                            </button>
+
+                            <form action="../acciones/usuario_acciones.php" method="POST" class="flex-fill">
+                                <input type="hidden" name="accion" value="toggle_estatus">
+                                <input type="hidden" name="id" value="<?= $idUsuario ?>">
+                                <input type="hidden" name="estatus" value="<?= $estaActivo ? '0' : '1' ?>">
+                                <button type="submit" class="btn btn-light w-100">
+                                    <?= $estaActivo ? 'Desactivar' : 'Activar' ?>
+                                </button>
+                            </form>
+
+                            <form action="../acciones/usuario_acciones.php" method="POST" onsubmit="return confirm('¿Restablecer la contraseña de este usuario a Beanora2026!?');">
+                                <input type="hidden" name="accion" value="reset_password">
+                                <input type="hidden" name="id" value="<?= $idUsuario ?>">
+                                <button type="submit" class="btn btn-light" title="Restablecer contraseña">
+                                    <i class="bi bi-arrow-counterclockwise"></i>
+                                </button>
+                            </form>
                         </div>
 
                     </div>
@@ -111,44 +152,72 @@ $usuarios = [
                         </tr>
                     </thead>
                     <tbody>
-                    <?php foreach ($usuarios as $u): ?>
+                    <?php foreach ($usuarios as $u):
+                        $nombreCompleto = trim($u['nombres'] . ' ' . $u['apellido_paterno'] . ' ' . ($u['apellido_materno'] ?? ''));
+                        $estaBloqueado  = !empty($u['bloqueado_hasta']) && strtotime((string)$u['bloqueado_hasta']) > time();
+                        $estaActivo     = (string)$u['estatus'] === '1';
+                        $accesoTexto    = !empty($u['ultimo_acceso']) ? date('d/m/Y H:i', strtotime((string)$u['ultimo_acceso'])) : 'Sin acceso';
+                        $rolTexto       = ucfirst((string)$u['rol']);
+                        $rolClase       = strtolower((string)$u['rol']);
+                        $idUsuario      = (int)$u['pk_usuario'];
+                    ?>
                         <tr>
                             <td>
                                 <div class="d-flex align-items-center gap-3">
                                     <span class="avatar-inicial">
-                                        <?= htmlspecialchars(mb_strtoupper(mb_substr($u['nombre'], 0, 1))) ?>
+                                        <?= $e(mb_strtoupper(mb_substr((string)$u['nombres'], 0, 1))) ?>
                                     </span>
-                                    <span class="fw-semibold"><?= htmlspecialchars($u['nombre']) ?></span>
+                                    <span class="fw-semibold"><?= $e($nombreCompleto) ?></span>
                                 </div>
                             </td>
-                            <td class="text-secondary"><?= htmlspecialchars($u['correo']) ?></td>
+                            <td class="text-secondary"><?= $e($u['correo']) ?></td>
                             <td>
-                                <span class="badge rounded-pill rol-<?= strtolower($u['rol']) ?>">
-                                    <?= htmlspecialchars($u['rol']) ?>
+                                <span class="badge rounded-pill rol-<?= $e($rolClase) ?>">
+                                    <?= $e($rolTexto) ?>
                                 </span>
                             </td>
                             <td>
-                                <?php if ($u['estado'] === 'activo'): ?>
+                                <?php if ($estaBloqueado): ?>
+                                    <span class="badge estado-bloqueado"><i class="bi bi-lock-fill"></i> BLOQUEADO</span>
+                                <?php elseif ($estaActivo): ?>
                                     <span class="badge estado-activo">ACTIVO</span>
                                 <?php else: ?>
-                                    <span class="badge estado-bloqueado"><i class="bi bi-lock-fill"></i> BLOQUEADO</span>
+                                    <span class="badge bg-secondary">INACTIVO</span>
                                 <?php endif; ?>
                             </td>
-                            <td class="text-muted d-none d-lg-table-cell"><?= htmlspecialchars($u['acceso']) ?></td>
+                            <td class="text-muted d-none d-lg-table-cell"><?= $e($accesoTexto) ?></td>
                             <td>
                                 <div class="d-flex justify-content-end align-items-center flex-wrap gap-2">
-                                    <?php if ($u['estado'] === 'bloqueado'): ?>
-                                        <button type="button" class="btn btn-warning">
-                                            <i class="bi bi-key-fill"></i> Desbloquear
-                                        </button>
+                                    <?php if ($estaBloqueado): ?>
+                                        <form action="../acciones/usuario_acciones.php" method="POST" class="d-inline">
+                                            <input type="hidden" name="accion" value="desbloquear">
+                                            <input type="hidden" name="id" value="<?= $idUsuario ?>">
+                                            <button type="submit" class="btn btn-warning">
+                                                <i class="bi bi-key-fill"></i> Desbloquear
+                                            </button>
+                                        </form>
                                     <?php endif; ?>
-                                    <a href="formulario-usuario.php?id=<?= (int) $u['id'] ?>" class="btn btn-light" title="Editar usuario">
+
+                                    <a href="formulario-usuario.php?id=<?= $idUsuario ?>" class="btn btn-light" title="Editar usuario">
                                         <i class="bi bi-pencil"></i>
                                     </a>
-                                    <button type="button" class="btn btn-light">Desactivar</button>
-                                    <button type="button" class="btn btn-link text-secondary" title="Restablecer contraseña">
-                                        <i class="bi bi-arrow-counterclockwise"></i>
-                                    </button>
+
+                                    <form action="../acciones/usuario_acciones.php" method="POST" class="d-inline">
+                                        <input type="hidden" name="accion" value="toggle_estatus">
+                                        <input type="hidden" name="id" value="<?= $idUsuario ?>">
+                                        <input type="hidden" name="estatus" value="<?= $estaActivo ? '0' : '1' ?>">
+                                        <button type="submit" class="btn btn-light">
+                                            <?= $estaActivo ? 'Desactivar' : 'Activar' ?>
+                                        </button>
+                                    </form>
+
+                                    <form action="../acciones/usuario_acciones.php" method="POST" class="d-inline" onsubmit="return confirm('¿Restablecer la contraseña de este usuario a Beanora2026!?');">
+                                        <input type="hidden" name="accion" value="reset_password">
+                                        <input type="hidden" name="id" value="<?= $idUsuario ?>">
+                                        <button type="submit" class="btn btn-link text-secondary" title="Restablecer contraseña">
+                                            <i class="bi bi-arrow-counterclockwise"></i>
+                                        </button>
+                                    </form>
                                 </div>
                             </td>
                         </tr>
