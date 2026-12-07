@@ -1,18 +1,22 @@
 <?php
 require_once __DIR__ . '/../../includes/auth.php';
-require_once __DIR__ . '/../../modelos/Conexion.php';
+// Opcional si quieres dejarlo explícito:
+// requerirRol(['admin', 'mesero', 'cocina', 'cajero']);
+require_once __DIR__ . '/../../modelos/Usuario.php';
 
-$idUsuario = (int)($_SESSION['usuario']['id'] ?? 0);
-$conexionObj = new Conexion();
-$pdo = $conexionObj->conectar();
+$idUsuario = (int)(
+    $_SESSION['usuario']['pk_usuario']
+    ?? $_SESSION['usuario']['id']
+    ?? $_SESSION['pk_usuario']
+    ?? 0
+);
 
-$stmt = $pdo->prepare("SELECT u.*, r.rol
-                       FROM usuarios u
-                       INNER JOIN roles r ON u.fk_rol = r.pk_rol
-                       WHERE u.pk_usuario = :id
-                       LIMIT 1");
-$stmt->execute([':id' => $idUsuario]);
-$fila = $stmt->fetch(PDO::FETCH_ASSOC);
+if ($idUsuario <= 0) {
+    header('Location: ../acciones/logout.php');
+    exit;
+}
+
+$fila = Usuario::obtenerPorId($idUsuario);
 
 if (!$fila) {
     header('Location: ../acciones/logout.php');
