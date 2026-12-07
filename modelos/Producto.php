@@ -1,12 +1,4 @@
 <?php
-/**
- * Modelo de productos. TODO pasa por procedimientos almacenados (ver database/procedures.sql):
- *   insertar_producto, editar_producto, listar_productos, obtener_producto,
- *   listar_categorias, existe_categoria, existe_producto_nombre.
- *
- * La "baja" de un producto es lógica: estatus = '0' (las ventas lo siguen referenciando).
- */
-
 require_once __DIR__ . '/ModeloSP.php';
 
 class Producto extends ModeloSP
@@ -46,9 +38,9 @@ class Producto extends ModeloSP
         self::ejecutar('CALL insertar_producto(?, ?, ?, ?, ?, ?, ?)', [
             (int) $d['fk_categoria'],
             (string) $d['producto'],
-            $d['descripcion'],            // string o null
-            (string) $d['precio'],        // DECIMAL como texto "12.50" (sin errores de redondeo de float)
-            $d['imagen'],                 // string o null
+            $d['descripcion'],            
+            (string) $d['precio'],       
+            $d['imagen'],                 
             (int) $d['stock'],
             (string) $d['estado'],
         ]);
@@ -69,7 +61,7 @@ class Producto extends ModeloSP
             $d['imagen'],
             (int) $d['stock'],
             (string) $d['estado'],
-            '1',                          // solo se editan productos activos; la baja es otra acción
+            '1',                          
         ]);
         return true;
     }
