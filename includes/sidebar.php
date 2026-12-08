@@ -69,14 +69,12 @@ $e = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
             </div>
             <nav class="sidebar-nav mt-3">
                 <ul class="nav nav-pills flex-column gap-2">
-                    <?php if ($esAdmin): ?>
                     <li class="nav-item">
                         <a href="dashboard.php" class="nav-link d-flex align-items-center gap-3 <?= ($pagina_actual == 'dashboard.php' || $pagina_actual == 'index.php') ? 'active' : ''; ?>">
                             <i class="bi bi-pie-chart-fill icon-menu"></i>
                             <span>Dashboard</span>
                         </a>
                     </li>
-                    <?php endif; ?>
 
                     <?php if ($esAdmin || $esMesero || $esCajero): ?>
                     <li class="nav-item">
@@ -94,20 +92,22 @@ $e = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
                         </a>
                     </li>
 
+                    <?php if ($esAdmin || $esMesero || $esCajero): ?>
                     <li class="nav-item">
                         <a href="menu.php" class="nav-link d-flex align-items-center gap-3 <?= ($pagina_actual == 'menu.php') ? 'active' : ''; ?>">
                             <i class="bi bi-book-fill icon-menu"></i>
                             <span>Gestión del Menú</span>
                         </a>
                     </li>
+                    <?php endif; ?>
 
+                    <?php if ($esAdmin): ?>
                     <li class="nav-item">
                         <a href="categoria.php" class="nav-link d-flex align-items-center gap-3 <?= ($pagina_actual == 'categoria.php') ? 'active' : ''; ?>">
                             <i class="bi bi-tag-fill icon-menu"></i>
                             <span>Gestión de las categorías</span>
                         </a>
                     </li>
-                    <?php if ($esAdmin): ?>
                     <li class="nav-item">
                         <a href="usuarios.php" class="nav-link d-flex align-items-center gap-3 <?= ($pagina_actual == 'usuarios.php') ? 'active' : ''; ?>">
                             <i class="bi bi-people-fill icon-menu"></i>
@@ -124,7 +124,7 @@ $e = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
                         </a>
                     </li>
                     <?php endif; ?>
-                    
+
                     <?php if ($esAdmin): ?>
                     <li class="nav-item">
                         <a href="metodos-pagos.php" class="nav-link d-flex align-items-center gap-3 <?= ($pagina_actual == 'metodos-pagos.php') ? 'active' : ''; ?>">
@@ -184,14 +184,12 @@ $e = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
         <!-- Menú de Navegación -->
         <nav class="sidebar-nav px-3 mt-3">
             <ul class="nav nav-pills flex-column gap-2">
-                <?php if ($esAdmin ): ?>
                 <li class="nav-item">
                     <a href="dashboard.php" class="nav-link d-flex align-items-center gap-3 <?= ($pagina_actual == 'dashboard.php' || $pagina_actual == 'index.php') ? 'active' : ''; ?>">
                         <i class="bi bi-pie-chart-fill icon-menu"></i>
                         <span>Dashboard</span>
                     </a>
                 </li>
-                <?php endif; ?>
 
                 <?php if ($esAdmin || $esMesero || $esCajero): ?>
                 <li class="nav-item">
@@ -209,20 +207,22 @@ $e = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
                     </a>
                 </li>
 
+                <?php if ($esAdmin || $esMesero || $esCajero): ?>
                 <li class="nav-item">
                     <a href="menu.php" class="nav-link d-flex align-items-center gap-3 <?= ($pagina_actual == 'menu.php') ? 'active' : ''; ?>">
                         <i class="bi bi-book-fill icon-menu"></i>
                         <span>Gestión del Menú</span>
                     </a>
                 </li>
+                <?php endif; ?>
 
+                <?php if ($esAdmin): ?>
                 <li class="nav-item">
                     <a href="categoria.php" class="nav-link d-flex align-items-center gap-3 <?= ($pagina_actual == 'categoria.php') ? 'active' : ''; ?>">
                         <i class="bi bi-tag-fill icon-menu"></i>
                         <span>Gestión de las categorías</span>
                     </a>
                 </li>
-                <?php if ($esAdmin): ?>
                 <li class="nav-item">
                     <a href="usuarios.php" class="nav-link d-flex align-items-center gap-3 <?= ($pagina_actual == 'usuarios.php') ? 'active' : ''; ?>">
                         <i class="bi bi-people-fill icon-menu"></i>
