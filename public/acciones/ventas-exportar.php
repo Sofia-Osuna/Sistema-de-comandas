@@ -1,6 +1,7 @@
 <?php
 // public/acciones/ventas-exportar.php?fecha=AAAA-MM-DD&mesero=N&pago=N
 // Descarga un CSV (se abre en Excel) con las ventas de los filtros activos.
+$ROLES_PERMITIDOS = ['admin'];   // exportar el reporte es solo Admin (Cajero consulta en pantalla, no exporta)
 require_once __DIR__ . '/../../includes/acciones-ventas.php';
 require_once __DIR__ . '/../../modelos/Venta.php';
 require_once __DIR__ . '/../../modelos/Bitacora.php';

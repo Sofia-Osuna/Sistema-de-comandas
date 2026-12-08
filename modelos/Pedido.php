@@ -76,6 +76,11 @@ class Pedido
             $esAbierto = $p['estado'] === 'abierto';
             $esDeLaPersona = (int) $p['fk_usuario'] === $idUsuario;
             $puedeGestionar = $esAbierto && ($rol === 'admin' || ($rol === 'mesero' && $esDeLaPersona));
+            $estadoVisible  = $this->estadoVisible($p['estado'], $lineas);
+            // Avanzar la preparación: solo Cocina y Admin, y solo si el pedido sigue abierto
+            // y su estado visible es pendiente, preparando o listo.
+            $puedeAvanzar   = $esAbierto && in_array($rol, ['cocina', 'admin'], true)
+                && in_array($estadoVisible, ['pendiente', 'preparando', 'listo'], true);
 
             $salida[] = [
                 'pk'      => $id,
@@ -83,7 +88,7 @@ class Pedido
                 'mesaId'  => (int) $p['fk_mesa'],
                 'mesa'    => $p['cod_mesa'],
                 'mesero'  => $p['mesero'],
-                'estado'  => $this->estadoVisible($p['estado'], $lineas),
+                'estado'  => $estadoVisible,
                 'creado'  => (int) $p['creado'],
                 'fin'     => $p['fin'] !== null ? (int) $p['fin'] : null,
                 'items'   => array_map(fn($l) => [
@@ -96,6 +101,7 @@ class Pedido
                 'obs'     => '',
                 'puedeEditar'   => $puedeGestionar,
                 'puedeCancelar' => $puedeGestionar,
+                'puedeAvanzar'  => $puedeAvanzar,
             ];
         }
         return $salida;
@@ -375,6 +381,72 @@ class Pedido
 
             $this->conn->commit();
             return ['ok' => true, 'mensaje' => "Pedido {$pedido['cod_pedido']} cancelado y registrado en la bitácora."];
+        } catch (RuntimeException $e) {
+            $this->deshacer();
+            return ['ok' => false, 'mensaje' => $e->getMessage()];
+        } catch (PDOException $e) {
+            return $this->manejarError($e);
+        }
+    }
+
+
+    // =================================================================
+    // AVANZAR PREPARACIÓN (Cocina / Admin)
+    // =================================================================
+
+    /**
+     * Avanza UN paso el renglón más atrasado del pedido:
+     * pendiente -> preparando -> listo -> entregado.
+     * El estado visible del pedido es el renglón más atrasado, así que al avanzar
+     * ese renglón el pedido avanza en el monitor. No toca pedidos cerrados ni
+     * cancelados, y nunca retrocede. Solo Cocina y Admin (el endpoint también lo valida).
+     */
+    public function avanzarEstado(int $id, int $idSesion, string $rolSesion, string $ip): array
+    {
+        if (!in_array($rolSesion, ['cocina', 'admin'], true)) {
+            return ['ok' => false, 'mensaje' => 'No tienes permiso para avanzar pedidos.'];
+        }
+
+        try {
+            $this->conn->beginTransaction();
+
+            $stmt = $this->conn->prepare("SELECT * FROM pedidos WHERE pk_pedido = :id FOR UPDATE");
+            $stmt->bindValue(':id', $id, PDO::PARAM_INT);
+            $stmt->execute();
+            $pedido = $stmt->fetch(PDO::FETCH_ASSOC);
+            $stmt->closeCursor();
+
+            if (!$pedido) {
+                throw new RuntimeException('El pedido no existe.');
+            }
+            if ($pedido['estado'] !== 'abierto') {
+                throw new RuntimeException('Solo se pueden avanzar pedidos abiertos.');
+            }
+
+            // El renglón más atrasado (pendiente antes que preparando, etc.).
+            $stmt = $this->conn->prepare(
+                "SELECT pk_detalle_pedido, estatus FROM detalles_pedido
+                 WHERE fk_pedido = :id AND estatus IN ('pendiente', 'preparando', 'listo')
+                 ORDER BY FIELD(estatus, 'pendiente', 'preparando', 'listo'), pk_detalle_pedido
+                 LIMIT 1 FOR UPDATE"
+            );
+            $stmt->bindValue(':id', $id, PDO::PARAM_INT);
+            $stmt->execute();
+            $renglon = $stmt->fetch(PDO::FETCH_ASSOC);
+            $stmt->closeCursor();
+
+            if (!$renglon) {
+                throw new RuntimeException('El pedido ya está entregado.');
+            }
+
+            $siguiente = ['pendiente' => 'preparando', 'preparando' => 'listo', 'listo' => 'entregado'][$renglon['estatus']];
+            $this->conn->prepare("UPDATE detalles_pedido SET estatus = ? WHERE pk_detalle_pedido = ?")
+                       ->execute([$siguiente, (int) $renglon['pk_detalle_pedido']]);
+
+            $this->registrarBitacora($idSesion, 'pedido_avanzar', "Avance: {$pedido['cod_pedido']} (id $id), renglón {$renglon['pk_detalle_pedido']}: {$renglon['estatus']} -> $siguiente", $ip);
+
+            $this->conn->commit();
+            return ['ok' => true, 'mensaje' => "Pedido {$pedido['cod_pedido']} avanzó a $siguiente.", 'id' => $id];
         } catch (RuntimeException $e) {
             $this->deshacer();
             return ['ok' => false, 'mensaje' => $e->getMessage()];
