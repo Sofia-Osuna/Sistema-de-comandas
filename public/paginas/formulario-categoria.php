@@ -1,16 +1,7 @@
 <?php
+require_once __DIR__ . '/../../includes/auth.php';   // sesión iniciada (si no, manda al login)
+requerirRol(['admin']);   // solo el administrador crea o edita categorías
 require_once __DIR__ . '/../../includes/csrf.php';   // inicia la sesión
-
-// TODO auth: cuando exista includes/auth.php, cambiar este bloque por su función.
-if (empty($_SESSION['usuario']['id'])) {
-    header('Location: login.php');
-    exit;
-}
-
-if (($_SESSION['usuario']['rol'] ?? '') !== 'admin') {
-    http_response_code(403);
-    exit('Acceso denegado.');
-}
 
 $paginaActual = 'categorias';
 

@@ -1,16 +1,9 @@
 <?php
+require_once __DIR__ . '/../../includes/auth.php';   // sesión iniciada (si no, manda al login)
+requerirRol(['admin', 'mesero', 'cocina', 'cajero']);   // lectura para todo el personal; crear/editar/eliminar solo Admin (ver abajo)
 require_once __DIR__ . '/../../includes/csrf.php';   // inicia la sesión
 
-// TODO auth: cuando exista includes/auth.php, cambiar este bloque por su función.
-if (empty($_SESSION['usuario']['id'])) {
-    header('Location: login.php');
-    exit;
-}
-
-if (($_SESSION['usuario']['rol'] ?? '') !== 'admin') {
-    http_response_code(403);
-    exit('Acceso denegado.');
-}
+$esAdmin = (($_SESSION['usuario']['rol'] ?? '') === 'admin');
 
 $paginaActual = 'categorias'; // por si el sidebar marca el ítem activo con esta variable
 
@@ -69,9 +62,11 @@ if (is_array($flash)) {
                 <h1 class="titulo-pagina mb-1">Categorías</h1>
                 <p class="fs-5 text-secondary mb-0">Agrupa los productos del menú por tipo.</p>
             </div>
+            <?php if ($esAdmin): ?>
             <a href="formulario-categoria.php" class="btn btn-principal btn-lg rounded-3 d-inline-flex align-items-center justify-content-center gap-2">
                 <i class="bi bi-plus-lg"></i> Nueva Categoría
             </a>
+            <?php endif; ?>
         </div>
 
         <?php if ($exito): ?>
@@ -132,6 +127,7 @@ if (is_array($flash)) {
                             </div>
                         </div>
 
+                        <?php if ($esAdmin): ?>
                         <div class="d-flex flex-wrap gap-2 border-top pt-3">
                             <a href="formulario-categoria.php?id=<?= (int) $c['id'] ?>" class="btn btn-light flex-fill">
                                 <i class="bi bi-pencil"></i> Editar
@@ -143,6 +139,7 @@ if (is_array($flash)) {
                                 <i class="bi bi-trash"></i> Eliminar
                             </button>
                         </div>
+                        <?php endif; ?>
 
                     </div>
                 </div>
@@ -180,6 +177,7 @@ if (is_array($flash)) {
                                 <?php endif; ?>
                             </td>
                             <td>
+                                <?php if ($esAdmin): ?>
                                 <div class="d-flex justify-content-end align-items-center gap-2">
                                     <a href="formulario-categoria.php?id=<?= (int) $c['id'] ?>" class="btn btn-light" title="Editar categoría">
                                         <i class="bi bi-pencil"></i>
@@ -192,6 +190,7 @@ if (is_array($flash)) {
                                         <i class="bi bi-trash"></i>
                                     </button>
                                 </div>
+                                <?php endif; ?>
                             </td>
                         </tr>
                     <?php endforeach; ?>

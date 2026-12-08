@@ -2,17 +2,17 @@
 // ==========================================
 // PANTALLA: Monitor General de Pedidos
 // ==========================================
+require_once __DIR__ . '/../../includes/auth.php';   // sesión iniciada (si no, manda al login)
+requerirRol(['admin', 'mesero', 'cocina', 'cajero']);   // el monitor se ve con todos los roles; cada acción se restringe aparte
 require_once __DIR__ . '/../../includes/csrf.php';   // inicia la sesión
 
 // El login guarda $_SESSION['usuario'] = ['id' => ..., 'rol' => ..., ...]
-if (empty($_SESSION['usuario']['id'])) {
-    header('Location: login.php');
-    exit;
-}
 $idUsuario = (int) $_SESSION['usuario']['id'];
 $rol       = (string) ($_SESSION['usuario']['rol'] ?? '');
+$puedeCrearPedido = in_array($rol, ['admin', 'mesero'], true);   // Cocina y Cajero no crean pedidos
 
 // Ven el monitor todos los roles; editar y cancelar solo admin y el mesero dueño del pedido.
+// Avanzar el estado de preparación: solo Cocina y Admin (ver modelos/Pedido.php::avanzarEstado).
 $pedidos     = [];
 $mesas       = [];
 $errorGlobal = '';
@@ -67,9 +67,11 @@ $json_flags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON
             </div>
             <div class="d-flex flex-column flex-sm-row align-items-sm-center gap-3 align-self-start align-self-md-auto">
                 <span class="bn-en-vivo"><span class="punto"></span> En vivo · actualizado <strong id="horaActualizacion">--:--:--</strong></span>
+                <?php if ($puedeCrearPedido): ?>
                 <a href="formulario-pedidos.php" class="bn-btn bn-btn-verde text-decoration-none">
                     <i class="bi bi-plus-lg"></i> Nuevo Pedido
                 </a>
+                <?php endif; ?>
             </div>
         </div>
 
@@ -305,6 +307,7 @@ $json_flags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON
                     '<td class="text-end pe-4 text-nowrap">' +
                         '<button type="button" class="bn-accion me-1" data-accion="detalle" data-id="' + esc(p.id) + '"><i class="bi bi-eye"></i> Detalle</button>' +
                         (p.puedeEditar ? '<a href="formulario-pedidos.php?id=' + encodeURIComponent(p.pk) + '" class="bn-accion me-1 text-decoration-none" title="Editar pedido"><i class="bi bi-pencil"></i> Editar</a>' : '') +
+                        (p.puedeAvanzar ? '<button type="button" class="bn-accion me-1" data-accion="avanzar" data-id="' + esc(p.id) + '" title="Avanzar preparación"><i class="bi bi-arrow-right-circle"></i> Avanzar</button>' : '') +
                         '<button type="button" class="bn-accion peligro" data-accion="cancelar" data-id="' + esc(p.id) + '"' +
                             (puedeCancelar ? '' : ' disabled') +
                             ' title="' + (puedeCancelar ? 'Cancelar pedido' : 'No puedes cancelar este pedido') + '"><i class="bi bi-x-circle"></i> Cancelar</button>' +
@@ -342,6 +345,23 @@ $json_flags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON
             }
             $('detalleTotal').textContent = dinero(totalPedido(p));
             modalDetalle.show();
+        }
+
+        // ---------- Avanzar preparación (Cocina/Admin) ----------
+        function avanzarPedido(id) {
+            const p = pedidos.find(x => x.id === id);
+            if (!p || !p.puedeAvanzar) return;
+            fetch('../acciones/pedido-avanzar.php', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ csrf_token: CSRF_TOKEN, id: p.pk })
+            })
+            .then(r => r.json().catch(() => ({ ok: false, mensaje: 'Respuesta no válida del servidor.' })))
+            .then(res => {
+                if (res.ok) { window.location.reload(); return; }
+                aviso(res.mensaje || 'No se pudo avanzar el pedido.', 'aviso');
+            })
+            .catch(() => aviso('No se pudo conectar con el servidor.', 'aviso'));
         }
 
         // ---------- Cancelación ----------
@@ -397,6 +417,7 @@ $json_flags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON
             const btn = e.target.closest('button[data-accion]');
             if (!btn) return;
             if (btn.dataset.accion === 'detalle') verDetalle(btn.dataset.id);
+            if (btn.dataset.accion === 'avanzar') avanzarPedido(btn.dataset.id);
             if (btn.dataset.accion === 'cancelar') abrirCancelar(btn.dataset.id);
         });
         $('filtroEstado').addEventListener('change', renderTabla);

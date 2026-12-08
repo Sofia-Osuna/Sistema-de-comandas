@@ -8,6 +8,8 @@
  *
  * OJO: el botón "Cambiar Estado" de cada tarjeta todavía solo cambia la pantalla (JavaScript);
  * no guarda en la BD. Falta su acción/procedimiento (es de la parte de operación del salón).
+ * PENDIENTE (roles): por eso hoy solo se oculta a Cajero; cuando exista el endpoint,
+ * debe validar en el servidor que solo Mesero/Admin cambien el estado de la mesa.
  */
 
 require_once __DIR__ . '/../../includes/auth.php';   // sesión iniciada (si no, manda al login)
@@ -15,7 +17,10 @@ require_once __DIR__ . '/../../includes/csrf.php';
 require_once __DIR__ . '/../../modelos/Mesa.php';
 
 $paginaActual = 'mesas'; // por si el sidebar marca el ítem activo con esta variable
+requerirRol(['admin', 'mesero', 'cajero']);   // Cocina no entra al tablero de mesas
 $esAdmin      = (($_SESSION['usuario']['rol'] ?? '') === 'admin');
+$rolActual    = (string) ($_SESSION['usuario']['rol'] ?? '');
+$puedeAtender = $esAdmin || $rolActual === 'mesero';   // atender/cambiar estado de mesa: Mesero y Admin; Cajero solo ve
 
 /* 'minutos' = tiempo de ocupación. 'estado' (para la pantalla): libre | ocupada | cuenta | fuera */
 $mesas   = [];
@@ -142,6 +147,7 @@ $json_flags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON
     /* ---------- Estado ---------- */
     const UMBRAL_ALERTA = <?= (int) $umbralAlerta ?>;
     const ES_ADMIN      = <?= $esAdmin ? 'true' : 'false' ?>;
+    const PUEDE_ATENDER = <?= $puedeAtender ? 'true' : 'false' ?>;
     const FLASH         = <?= json_encode($flash, $json_flags) ?>;
     let mesas = <?= json_encode($mesas, $json_flags) ?>;
     let filtroActual = 'todas';
@@ -196,9 +202,10 @@ $json_flags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON
                     </div>
 
                     <div class="mt-auto pt-3 d-flex align-items-center gap-2 bn-mesa-pie">
+                        ${PUEDE_ATENDER ? `
                         <button type="button" class="bn-accion flex-grow-1 justify-content-center" data-cambiar="${m.id}" ${fuera ? 'disabled' : ''}>
                             <i class="bi bi-arrow-repeat"></i> Cambiar Estado
-                        </button>
+                        </button>` : ''}
                         ${ES_ADMIN ? `
                         <a href="formulario-mesas.php?id=${encodeURIComponent(m.id)}" class="bn-accion" title="Editar mesa" aria-label="Editar la mesa ${esc(m.codigo)}">
                             <i class="bi bi-pencil-square"></i>

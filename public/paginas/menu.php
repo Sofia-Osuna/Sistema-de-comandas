@@ -1,12 +1,13 @@
 <?php
 // ==========================================
-// PANTALLA: Gestión del Menú (Admin)
+// PANTALLA: Gestión del Menú (lectura para todo el personal; alta/edición solo Admin)
 // ==========================================
 // Muestra los productos de la tabla `productos` (solo los activos, estatus = '1').
 // Alta y edición: formulario-producto.php  →  acciones/producto_guardar.php
 
 require_once __DIR__ . '/../../includes/auth.php';   // sesión iniciada (si no, manda al login)
-requerirRol(['admin']);                              // solo el administrador gestiona el menú
+requerirRol(['admin', 'mesero', 'cocina', 'cajero']);  // lectura para todo el personal; crear/editar solo Admin (ver abajo)
+$esAdmin = (($_SESSION['usuario']['rol'] ?? '') === 'admin');
 
 require_once __DIR__ . '/../../includes/csrf.php';   // inicia la sesión (para el aviso flash)
 require_once __DIR__ . '/../../modelos/Producto.php';
@@ -76,9 +77,11 @@ $json_flags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON
                 <h2 class="bn-titulo">Gestión del Menú</h2>
                 <p class="bn-subtitulo">Catálogo de productos disponibles para comensales y meseros</p>
             </div>
+            <?php if ($esAdmin): ?>
             <a href="formulario-producto.php" class="bn-btn bn-btn-verde align-self-start align-self-sm-auto text-decoration-none">
                 <i class="bi bi-plus-lg"></i> Nuevo Platillo
             </a>
+            <?php endif; ?>
         </div>
 
         <?php if ($errorBD): ?>
@@ -121,6 +124,7 @@ $json_flags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON
 
         // ---------- Datos (vienen de la BD, ya sanitizados por el servidor) ----------
         const MENU = <?= json_encode($menu, $json_flags); ?>;
+        const ES_ADMIN = <?= $esAdmin ? 'true' : 'false' ?>;   // solo Admin ve el lápiz de editar (el servidor también lo valida)
         const FLASH = <?= json_encode($flash, $json_flags); ?>;
         const ICONOS = { 'Café': 'bi-cup-hot', 'Repostería': 'bi-cake2', 'Desayunos': 'bi-egg-fried', 'Bebidas Frías': 'bi-cup-straw' };
 
@@ -191,7 +195,7 @@ $json_flags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON
                             '<span class="bn-switch-texto ' + (p.disponible ? 'ok' : 'off') + '">' + (p.disponible ? 'Disponible' : 'Agotado') + '</span>' +
                             '<small class="text-muted">Stock: ' + esc(p.stock) + '</small>' +
                         '</div>' +
-                        '<a class="bn-btn-icono" href="formulario-producto.php?id=' + encodeURIComponent(p.id) + '" title="Editar producto" aria-label="Editar ' + esc(p.nombre) + '"><i class="bi bi-pencil-square"></i></a>' +
+                        (ES_ADMIN ? '<a class="bn-btn-icono" href="formulario-producto.php?id=' + encodeURIComponent(p.id) + '" title="Editar producto" aria-label="Editar ' + esc(p.nombre) + '"><i class="bi bi-pencil-square"></i></a>' : '') +
                     '</div></article></div>';
             }).join('');
 

@@ -6,6 +6,8 @@
  *   formulario-pedidos.php?mesa=3     -> nuevo pedido con la mesa 3 ya elegida
  * Envía el pedido con fetch a public/acciones/pedido-guardar.php
  */
+require_once __DIR__ . '/../../includes/auth.php';   // sesión iniciada (si no, manda al login)
+requerirRol(['admin', 'mesero']);   // Cocina y Cajero no crean ni editan pedidos
 require_once __DIR__ . '/../../includes/csrf.php';   // inicia la sesión
 
 // El login guarda $_SESSION['usuario'] = ['id' => ..., 'rol' => ..., ...]
@@ -15,10 +17,6 @@ if (empty($_SESSION['usuario']['id'])) {
 }
 $idUsuario = (int) $_SESSION['usuario']['id'];
 $rol       = (string) ($_SESSION['usuario']['rol'] ?? '');
-if (!in_array($rol, ['admin', 'mesero'], true)) {
-    http_response_code(403);
-    exit('Acceso denegado.');
-}
 
 $json_flags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE;
 

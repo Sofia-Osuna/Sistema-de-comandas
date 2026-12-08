@@ -1,6 +1,6 @@
 <?php
 /**
- * Beanora - Cuentas y Ventas (solo admin)
+ * Beanora - Cuentas y Ventas (Admin y Cajero consultan; exportar solo Admin)
  * Ubicación: public/paginas/cuentas_ventas.php
  *
  * Todo sale de la BD con procedimientos almacenados (modelos/Venta.php):
@@ -13,7 +13,8 @@ require_once __DIR__ . '/../../includes/auth.php';   // sesión iniciada (si no,
 require_once __DIR__ . '/../../modelos/Venta.php';
 require_once __DIR__ . '/../../modelos/Mesa.php';
 
-requerirRol(['admin']);   // debe ir ANTES de imprimir cualquier HTML
+requerirRol(['admin', 'cajero']);   // debe ir ANTES de imprimir cualquier HTML
+$esAdmin = (($_SESSION['usuario']['rol'] ?? '') === 'admin');   // solo Admin exporta el reporte
 
 /** Escapa texto para imprimirlo en HTML (evita XSS). */
 function e($valor): string
@@ -103,11 +104,13 @@ $paramsExportar = http_build_query(['fecha' => $fecha, 'mesero' => $idMesero, 'p
             <div>
                 <h2 class="font-serif fw-bold text-verde mb-1" style="font-family: 'Cormorant Garamond', serif; font-size: 2.2rem; color: var(--verde);">Cuentas y Ventas</h2>
             </div>
+            <?php if ($esAdmin): ?>
             <a class="btn btn-success d-flex align-items-center justify-content-center gap-2 px-3 py-2 align-self-start align-self-sm-auto"
                style="background-color: var(--verde); border: none;"
                href="../acciones/ventas-exportar.php?<?= e($paramsExportar) ?>">
                 <i class="bi bi-file-earmark-excel"></i> Exportar Reporte
             </a>
+            <?php endif; ?>
         </div>
 
         <?php if ($errorBD): ?>

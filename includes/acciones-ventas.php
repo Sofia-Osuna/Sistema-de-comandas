@@ -1,7 +1,10 @@
 <?php
 // includes/acciones-ventas.php
 // Comprobaciones COMUNES de las acciones de solo lectura de Cuentas y Ventas
-// (ventas-ticket.php y ventas-exportar.php): sesión, rol admin y método GET.
+// (ventas-ticket.php y ventas-exportar.php): sesión, rol y método GET.
+// Cada archivo define ANTES de incluirlo: $ROLES_PERMITIDOS (por defecto, solo Admin).
+//   ventas-ticket.php   -> ['admin', 'cajero']   (ver el ticket)
+//   ventas-exportar.php -> ['admin']             (exportar el reporte)
 //
 // Antes de incluirlo, el archivo puede definir  $RESPUESTA_JSON = true;  para que los
 // errores salgan como JSON (lo usa el JavaScript del ticket). Si no, salen como texto.
@@ -35,7 +38,7 @@ if (empty($_SESSION['usuario']['id'])) {
 }
 
 // 2) Rol. Sale de la sesión, nunca de lo que mande el navegador.
-if (($_SESSION['usuario']['rol'] ?? '') !== 'admin') {
+if (!in_array(($_SESSION['usuario']['rol'] ?? ''), $ROLES_PERMITIDOS ?? ['admin'], true)) {
     negar_acceso('Acceso denegado.', 403);
 }
 
