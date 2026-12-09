@@ -116,24 +116,6 @@ $e = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
                     </li>
                     <?php endif; ?>
 
-                    <?php if ($esAdmin || $esCajero): ?>
-                    <li class="nav-item">
-                        <a href="cuentas_ventas.php" class="nav-link d-flex align-items-center gap-3 <?= ($pagina_actual == 'cuentas_ventas.php') ? 'active' : ''; ?>">
-                            <i class="bi bi-cash-coin icon-menu"></i>
-                            <span>Cuentas y Ventas</span>
-                        </a>
-                    </li>
-                    <?php endif; ?>
-
-                    <?php if ($esAdmin): ?>
-                    <li class="nav-item">
-                        <a href="metodos-pagos.php" class="nav-link d-flex align-items-center gap-3 <?= ($pagina_actual == 'metodos-pagos.php') ? 'active' : ''; ?>">
-                            <i class="bi bi-credit-card-fill icon-menu"></i>
-                            <span>Métodos de pagos</span>
-                        </a>
-                    </li>
-                    <?php endif; ?>
-
                     <li class="nav-item">
                         <a href="perfil.php" class="nav-link d-flex align-items-center gap-3 <?= ($pagina_actual == 'perfil.php') ? 'active' : ''; ?>">
                             <i class="bi bi-person-circle icon-menu"></i>
@@ -227,24 +209,6 @@ $e = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
                     <a href="usuarios.php" class="nav-link d-flex align-items-center gap-3 <?= ($pagina_actual == 'usuarios.php') ? 'active' : ''; ?>">
                         <i class="bi bi-people-fill icon-menu"></i>
                         <span>Usuarios y Roles</span>
-                    </a>
-                </li>
-                <?php endif; ?>
-
-                <?php if ($esAdmin || $esCajero): ?>
-                <li class="nav-item">
-                    <a href="cuentas_ventas.php" class="nav-link d-flex align-items-center gap-3 <?= ($pagina_actual == 'cuentas_ventas.php') ? 'active' : ''; ?>">
-                        <i class="bi bi-cash-coin icon-menu"></i>
-                        <span>Cuentas y Ventas</span>
-                    </a>
-                </li>
-                <?php endif; ?>
-
-                <?php if ($esAdmin): ?>
-                <li class="nav-item">
-                    <a href="metodos-pagos.php" class="nav-link d-flex align-items-center gap-3 <?= ($pagina_actual == 'metodos-pagos.php') ? 'active' : ''; ?>">
-                        <i class="bi bi-credit-card-fill icon-menu"></i>
-                        <span>Métodos de pagos</span>
                     </a>
                 </li>
                 <?php endif; ?>
