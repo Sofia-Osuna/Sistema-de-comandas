@@ -1,146 +1,273 @@
 <?php
 /**
- * Beanora - Dashboard (Resumen del Día)
+ * Beanora - Dashboard (Resumen Operativo)
  * Ubicación: public/paginas/dashboard.php
  */
 
 require_once __DIR__ . '/../../includes/auth.php';
-require_once __DIR__ . '/../../modelos/ModeloSP.php';
+require_once __DIR__ . '/../../modelos/Conexion.php';
 
 $paginaActual = 'dashboard';
+$rolActual    = strtolower((string) ($_SESSION['usuario']['rol'] ?? $_SESSION['rol'] ?? ''));
+
+$puedePedidos = in_array($rolActual, ['admin', 'mesero'], true);
+$puedeMesas   = in_array($rolActual, ['admin', 'mesero', 'cajero'], true);
+$esCocina     = ($rolActual === 'cocina');
+$esAdmin      = ($rolActual === 'admin');
 
 /* ---------- Fecha en español ---------- */
 $meses  = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
 $hoyStr = date('j') . ' de ' . ucfirst($meses[(int)date('n') - 1]) . ', ' . date('Y');
 
 /* ---------- Valores por defecto ---------- */
-$alerta           = null;
-$ventasHoy        = 0.0;
-$ventasAyer       = 0.0;
-$pedidosActivos   = 0;
-$enCocina         = 0;
-$listos           = 0;
-$mesasOcupadas    = 0;
-$totalMesas       = 0;
-$masVendidoNombre = 'Sin ventas hoy';
-$masVendidoCant   = 0;
-$ultimosPedidos   = [];
-$promedioPrep     = 0;
+$alerta            = null;
+$pedidosActivos    = 0;
+$enCocina          = 0;
+$listos            = 0;
+$mesasOcupadas     = 0;
+$totalMesas        = 0;
+$masPedidoNombre   = 'Sin pedidos aún';
+$masPedidoCant     = 0;
+$productosAgotados = 0;
+$stockBajoTotal    = 0;
+$ultimosPedidos    = [];
+$alertasInventario = [];
 
-$ventasHora = [
+$actividadHora = [
     'etiquetas' => ['08:00', '10:00', '12:00', '14:00', '16:00', '18:00', '20:00'],
     'valores'   => [0, 0, 0, 0, 0, 0, 0],
 ];
 
+/**
+ * Calcula el estado visible de un pedido igual que en Pedido.php:
+ * cancelado | pagado -> entregado | abierto -> renglón más atrasado (pendiente < preparando < listo < entregado).
+ */
+$calcularEstadoVisible = static function (string $estadoPedido, array $estatusRenglones): string {
+    if ($estadoPedido === 'cancelado') {
+        return 'cancelado';
+    }
+    if ($estadoPedido === 'pagado') {
+        return 'entregado';
+    }
+    $validos = array_values(array_filter($estatusRenglones, static fn($st) => $st !== 'cancelado'));
+    foreach (['pendiente', 'preparando', 'listo'] as $etapa) {
+        if (in_array($etapa, $validos, true)) {
+            return $etapa;
+        }
+    }
+    return !empty($validos) ? 'entregado' : 'pendiente';
+};
+
 try {
-    // 1. Ventas del día y ayer
-    $resVentas = ModeloSP::consultarUno('CALL dashboard_ventas_resumen()');
-    if ($resVentas) {
-        $ventasHoy  = (float) ($resVentas['ventas_hoy'] ?? 0);
-        $ventasAyer = (float) ($resVentas['ventas_ayer'] ?? 0);
+    $pdo = (new Conexion())->conectar();
+
+    // 1. Mesas activas y ocupadas / esperando cuenta
+    try {
+        $stmtMesas = $pdo->query("
+            SELECT
+                COUNT(*) AS total_mesas,
+                SUM(CASE WHEN estado IN ('ocupada', 'esperando_cuenta') THEN 1 ELSE 0 END) AS ocupadas
+            FROM mesas
+            WHERE estatus = '1'
+        ");
+        if ($rowMesas = $stmtMesas->fetch(PDO::FETCH_ASSOC)) {
+            $totalMesas    = (int) ($rowMesas['total_mesas'] ?? 0);
+            $mesasOcupadas = (int) ($rowMesas['ocupadas'] ?? 0);
+        }
+    } catch (Throwable $e) {
+        error_log('[Beanora] dash mesas: ' . $e->getMessage());
     }
 
-    // 2. Pedidos activos
-    $resPedidos = ModeloSP::consultarUno('CALL dashboard_pedidos_activos()');
-    if ($resPedidos) {
-        $pedidosActivos = (int) ($resPedidos['activos'] ?? 0);
-        $enCocina       = (int) ($resPedidos['en_cocina'] ?? 0);
-        $listos         = (int) ($resPedidos['listos'] ?? 0);
+    // 2. Pedidos activos reales: pedidos abiertos que NO estén ya completamente entregados
+    //    y conteo de renglones en cocina (pendiente/preparando) o listos.
+    try {
+        $stmtPed = $pdo->query("
+            SELECT
+                p.pk_pedido,
+                p.estado AS estado_pedido,
+                GROUP_CONCAT(dp.estatus) AS estatus_lineas,
+                SUM(CASE WHEN dp.estatus IN ('pendiente', 'preparando') THEN 1 ELSE 0 END) AS en_cocina,
+                SUM(CASE WHEN dp.estatus = 'listo' THEN 1 ELSE 0 END) AS listos
+            FROM pedidos p
+            LEFT JOIN detalles_pedido dp ON dp.fk_pedido = p.pk_pedido AND dp.estatus <> 'cancelado'
+            WHERE p.estado = 'abierto'
+            GROUP BY p.pk_pedido, p.estado
+        ");
+        $filasActivos = $stmtPed ? $stmtPed->fetchAll(PDO::FETCH_ASSOC) : [];
+        foreach ($filasActivos as $fp) {
+            $listaEst = $fp['estatus_lineas'] !== null && $fp['estatus_lineas'] !== ''
+                ? explode(',', (string) $fp['estatus_lineas'])
+                : [];
+            $visible = $calcularEstadoVisible((string) $fp['estado_pedido'], $listaEst);
+            if (in_array($visible, ['pendiente', 'preparando', 'listo'], true)) {
+                $pedidosActivos++;
+                $enCocina += (int) ($fp['en_cocina'] ?? 0);
+                $listos   += (int) ($fp['listos'] ?? 0);
+            }
+        }
+    } catch (Throwable $e) {
+        error_log('[Beanora] dash pedidos_activos: ' . $e->getMessage());
     }
 
-    // 3. Mesas ocupadas
-    $resMesas = ModeloSP::consultarUno('CALL dashboard_mesas_resumen()');
-    if ($resMesas) {
-        $totalMesas    = (int) ($resMesas['total_mesas'] ?? 0);
-        $mesasOcupadas = (int) ($resMesas['ocupadas'] ?? 0);
+    // 3. Producto más pedido (por unidades solicitadas en detalles_pedido)
+    try {
+        $stmtTop = $pdo->query("
+            SELECT pr.producto, COALESCE(SUM(dp.cantidad), 0) AS unidades
+            FROM detalles_pedido dp
+            INNER JOIN pedidos p ON p.pk_pedido = dp.fk_pedido
+            INNER JOIN productos pr ON pr.pk_producto = dp.fk_producto
+            WHERE p.estado <> 'cancelado'
+              AND dp.estatus <> 'cancelado'
+            GROUP BY pr.pk_producto, pr.producto
+            ORDER BY unidades DESC
+            LIMIT 1
+        ");
+        if ($top = $stmtTop->fetch(PDO::FETCH_ASSOC)) {
+            if ((int) ($top['unidades'] ?? 0) > 0) {
+                $masPedidoNombre = (string) $top['producto'];
+                $masPedidoCant   = (int) $top['unidades'];
+            }
+        }
+    } catch (Throwable $e) {
+        error_log('[Beanora] dash mas_pedido: ' . $e->getMessage());
     }
 
-    // 4. Producto más vendido hoy
-    $top = ModeloSP::consultarUno('CALL dashboard_producto_mas_vendido()');
-    if ($top && (int) ($top['unidades'] ?? 0) > 0) {
-        $masVendidoNombre = (string) $top['producto'];
-        $masVendidoCant   = (int) $top['unidades'];
+    // 4. Alerta de mesa ocupada >= 30 min con pedido abierto
+    try {
+        $stmtAlerta = $pdo->query("
+            SELECT
+                m.cod_mesa,
+                TIMESTAMPDIFF(MINUTE, MIN(p.fecha_hora), NOW()) AS minutos,
+                CONCAT(COALESCE(u.nombres, ''), ' ', COALESCE(u.apellido_paterno, '')) AS mesero
+            FROM mesas m
+            INNER JOIN pedidos p ON p.fk_mesa = m.pk_mesa AND p.estado = 'abierto'
+            LEFT JOIN usuarios u ON u.pk_usuario = p.fk_usuario
+            WHERE m.estatus = '1' AND m.estado <> 'libre'
+            GROUP BY m.pk_mesa, m.cod_mesa, u.nombres, u.apellido_paterno
+            HAVING minutos >= 30
+            ORDER BY minutos DESC
+            LIMIT 1
+        ");
+        if ($filaAlerta = $stmtAlerta->fetch(PDO::FETCH_ASSOC)) {
+            $meseroStr = trim((string) ($filaAlerta['mesero'] ?? ''));
+            $alerta = [
+                'mesa'    => (string) ($filaAlerta['cod_mesa'] ?? ''),
+                'minutos' => (int) ($filaAlerta['minutos'] ?? 0),
+                'mesero'  => $meseroStr !== '' ? $meseroStr : 'Sin asignar',
+            ];
+        }
+    } catch (Throwable $e) {
+        error_log('[Beanora] dash alerta: ' . $e->getMessage());
     }
 
-    // 5. Alerta de mesa (a partir de 30 minutos)
-    $filaAlerta = ModeloSP::consultarUno('CALL dashboard_alerta_mesa(?)', [30]);
-    if ($filaAlerta) {
-        $meseroStr = trim((string) ($filaAlerta['mesero'] ?? ''));
-        $alerta = [
-            'mesa'    => (string) ($filaAlerta['cod_mesa'] ?? ''),
-            'minutos' => (int) ($filaAlerta['minutos'] ?? 0),
-            'mesero'  => $meseroStr !== '' ? $meseroStr : 'Sin asignar',
+    // 5. Últimos pedidos (todos los recientes, mostrando su estado real)
+    try {
+        $stmtUltimos = $pdo->query("
+            SELECT
+                p.pk_pedido,
+                p.cod_pedido,
+                p.estado AS estado_pedido,
+                m.cod_mesa,
+                CONCAT(COALESCE(u.nombres, ''), ' ', COALESCE(u.apellido_paterno, '')) AS mesero,
+                GROUP_CONCAT(dp.estatus) AS estatus_lineas
+            FROM pedidos p
+            LEFT JOIN mesas m ON m.pk_mesa = p.fk_mesa
+            LEFT JOIN usuarios u ON u.pk_usuario = p.fk_usuario
+            LEFT JOIN detalles_pedido dp ON dp.fk_pedido = p.pk_pedido
+            GROUP BY p.pk_pedido, p.cod_pedido, p.estado, m.cod_mesa, u.nombres, u.apellido_paterno
+            ORDER BY p.pk_pedido DESC
+            LIMIT 6
+        ");
+        $filasUltimos = $stmtUltimos ? $stmtUltimos->fetchAll(PDO::FETCH_ASSOC) : [];
+
+        $mapEstado = [
+            'pendiente'  => ['clase' => 'preparando', 'texto' => 'Pendiente'],
+            'preparando' => ['clase' => 'preparando', 'texto' => 'Preparando'],
+            'listo'      => ['clase' => 'listo',      'texto' => 'Listo'],
+            'entregado'  => ['clase' => 'listo',      'texto' => 'Entregado'],
+            'cancelado'  => ['clase' => 'cuenta',     'texto' => 'Cancelado'],
         ];
+
+        foreach ($filasUltimos as $row) {
+            $listaEst = $row['estatus_lineas'] !== null && $row['estatus_lineas'] !== ''
+                ? explode(',', (string) $row['estatus_lineas'])
+                : [];
+            $visible = $calcularEstadoVisible((string) ($row['estado_pedido'] ?? 'abierto'), $listaEst);
+            $est = $mapEstado[$visible] ?? ['clase' => 'preparando', 'texto' => ucfirst($visible)];
+            $meseroRaw = trim((string) ($row['mesero'] ?? ''));
+
+            $ultimosPedidos[] = [
+                'folio'  => !empty($row['cod_pedido']) ? (string) $row['cod_pedido'] : 'PED-' . (int) ($row['pk_pedido'] ?? 0),
+                'mesa'   => (string) ($row['cod_mesa'] ?? '-'),
+                'mesero' => ($meseroRaw !== '' && $meseroRaw !== '.') ? $meseroRaw : 'Personal',
+                'estado' => $est['clase'],
+                'texto'  => $est['texto'],
+            ];
+        }
+    } catch (Throwable $e) {
+        error_log('[Beanora] dash ultimos_pedidos: ' . $e->getMessage());
     }
 
-    // 6. Últimos 3 pedidos del día
-    $filasUltimos = ModeloSP::consultar('CALL dashboard_ultimos_pedidos(?)', [3]);
-    $mapEstado = [
-        'abierto'    => ['clase' => 'preparando', 'texto' => 'Abierto'],
-        'preparando' => ['clase' => 'preparando', 'texto' => 'Preparando'],
-        'listo'      => ['clase' => 'listo',      'texto' => 'Listo'],
-        'cuenta'     => ['clase' => 'cuenta',     'texto' => 'Esperando Cta.'],
-        'pagado'     => ['clase' => 'listo',      'texto' => 'Pagado'],
-        'cerrado'    => ['clase' => 'listo',      'texto' => 'Cerrado'],
-        'cancelado'  => ['clase' => 'cuenta',     'texto' => 'Cancelado'],
-    ];
+    // 6. Alertas de inventario (agotados o stock <= 5)
+    try {
+        $stmtInv = $pdo->query("
+            SELECT pk_producto, producto, stock, estado
+            FROM productos
+            WHERE estatus = '1' AND (estado = 'agotado' OR stock <= 5)
+            ORDER BY stock ASC, producto ASC
+            LIMIT 5
+        ");
+        $alertasInventario = $stmtInv ? $stmtInv->fetchAll(PDO::FETCH_ASSOC) : [];
 
-    foreach ($filasUltimos as $row) {
-        $estadoRaw = strtolower((string) ($row['estado'] ?? 'abierto'));
-        $est = $mapEstado[$estadoRaw] ?? ['clase' => 'preparando', 'texto' => ucfirst($estadoRaw)];
-        $meseroRaw = trim((string) ($row['mesero'] ?? ''));
-
-        $ultimosPedidos[] = [
-            'folio'  => !empty($row['cod_pedido']) ? (string) $row['cod_pedido'] : 'PED-' . (int) ($row['pk_pedido'] ?? 0),
-            'mesa'   => (string) ($row['cod_mesa'] ?? '-'),
-            'mesero' => ($meseroRaw !== '' && $meseroRaw !== '.') ? $meseroRaw : 'Personal',
-            'estado' => $est['clase'],
-            'texto'  => $est['texto'],
-            'total'  => (float) ($row['total'] ?? 0),
-        ];
+        $stmtCountInv = $pdo->query("
+            SELECT
+                SUM(CASE WHEN estado = 'agotado' OR stock <= 0 THEN 1 ELSE 0 END) AS agotados,
+                SUM(CASE WHEN (estado <> 'agotado' AND stock > 0 AND stock <= 5) THEN 1 ELSE 0 END) AS stock_bajo
+            FROM productos
+            WHERE estatus = '1'
+        ");
+        if ($resInv = $stmtCountInv->fetch(PDO::FETCH_ASSOC)) {
+            $productosAgotados = (int) ($resInv['agotados'] ?? 0);
+            $stockBajoTotal    = (int) ($resInv['stock_bajo'] ?? 0);
+        }
+    } catch (Throwable $e) {
+        error_log('[Beanora] dash inventario: ' . $e->getMessage());
     }
 
-    // 7. Ventas por hora agrupadas en bloques de 2 horas (08:00 a 20:00)
-    $filasHoras = ModeloSP::consultar('CALL dashboard_ventas_por_hora()');
-    $porHora = [];
-    foreach ($filasHoras as $hRow) {
-        $porHora[(int) $hRow['hora']] = (float) $hRow['total'];
-    }
+    // 7. Unidades pedidas por hora en bloques de 2 horas (08:00 a 20:00)
+    try {
+        $stmtHoras = $pdo->query("
+            SELECT HOUR(p.fecha_hora) AS hora, COALESCE(SUM(dp.cantidad), 0) AS unidades
+            FROM pedidos p
+            INNER JOIN detalles_pedido dp ON dp.fk_pedido = p.pk_pedido
+            WHERE p.estado <> 'cancelado'
+              AND dp.estatus <> 'cancelado'
+            GROUP BY HOUR(p.fecha_hora)
+        ");
+        $porHora = [];
+        if ($stmtHoras) {
+            foreach ($stmtHoras->fetchAll(PDO::FETCH_ASSOC) as $hRow) {
+                $porHora[(int) $hRow['hora']] = (int) $hRow['unidades'];
+            }
+        }
 
-    $bloques = [8, 10, 12, 14, 16, 18, 20];
-    $valoresBloques = [];
-    foreach ($bloques as $hInicio) {
-        $valoresBloques[] = round(($porHora[$hInicio] ?? 0) + ($porHora[$hInicio + 1] ?? 0), 2);
+        $bloques = [8, 10, 12, 14, 16, 18, 20];
+        $valoresBloques = [];
+        foreach ($bloques as $hInicio) {
+            $valoresBloques[] = ($porHora[$hInicio] ?? 0) + ($porHora[$hInicio + 1] ?? 0);
+        }
+        $actividadHora['valores'] = $valoresBloques;
+    } catch (Throwable $e) {
+        error_log('[Beanora] dash horas: ' . $e->getMessage());
     }
-    $ventasHora['valores'] = $valoresBloques;
-
 } catch (Throwable $e) {
-    // Mantiene valores por defecto si aún no hay datos o falla algún SP
+    error_log('[Beanora] dashboard conexion: ' . $e->getMessage());
 }
 
-/* ---------- Variación vs ayer y ocupación ---------- */
-if ($ventasAyer > 0) {
-    $diffPct       = (($ventasHoy - $ventasAyer) / $ventasAyer) * 100;
-    $signo         = $diffPct >= 0 ? '+' : '';
-    $claseVar      = $diffPct >= 0 ? 'ok' : 'aviso';
-    $flecha        = $diffPct >= 0 ? 'bi-arrow-up' : 'bi-arrow-down';
-    $detalleVentas = '<i class="bi ' . $flecha . '"></i> ' . $signo . number_format($diffPct, 1) . '% vs ayer';
-} else {
-    $claseVar      = 'info';
-    $detalleVentas = $ventasHoy > 0 ? 'Primer día con ventas registradas' : 'Sin ventas anteriores';
-}
-
-$ocupacionPct = $totalMesas > 0 ? round(($mesasOcupadas / $totalMesas) * 100) : 0;
+$ocupacionPct      = $totalMesas > 0 ? round(($mesasOcupadas / $totalMesas) * 100) : 0;
+$alertasStockTotal = $productosAgotados + $stockBajoTotal;
 
 $tarjetas = [
-    [
-        'titulo'  => 'Ventas del Día',
-        'valor'   => '$' . number_format($ventasHoy, 2),
-        'detalle' => $detalleVentas,
-        'clase'   => $claseVar,
-        'icono'   => 'bi-currency-dollar',
-        'tono'    => 'verde',
-    ],
     [
         'titulo'  => 'Pedidos Activos',
         'valor'   => (string) $pedidosActivos,
@@ -158,13 +285,21 @@ $tarjetas = [
         'tono'    => 'indigo',
     ],
     [
-        'titulo'      => 'Más Vendido',
-        'valor'       => $masVendidoNombre,
-        'detalle'     => $masVendidoCant . ' unidades hoy',
+        'titulo'      => 'Más Pedido',
+        'valor'       => $masPedidoNombre,
+        'detalle'     => $masPedidoCant . ' unidades solicitadas',
         'clase'       => 'acento',
         'icono'       => 'bi-cup-hot',
-        'tono'        => 'ambar',
+        'tono'        => 'verde',
         'valor_chico' => true,
+    ],
+    [
+        'titulo'  => 'Alertas de Stock',
+        'valor'   => (string) $alertasStockTotal,
+        'detalle' => $productosAgotados . ' agotados / ' . $stockBajoTotal . ' stock bajo',
+        'clase'   => $productosAgotados > 0 ? 'aviso' : 'ok',
+        'icono'   => 'bi-box-seam',
+        'tono'    => $productosAgotados > 0 ? 'ambar' : 'verde',
     ],
 ];
 
@@ -194,39 +329,42 @@ $e = fn($v) => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
 
     <main class="contenido-panel flex-grow-1 p-3 p-md-4 p-lg-5">
 
-        <!-- ================= Encabezado ================= -->
-        <div class="d-flex flex-column flex-sm-row align-items-sm-center justify-content-between gap-3 mb-4">
+        <!-- ================= Encabezado y accesos rápidos por rol ================= -->
+        <div class="d-flex flex-column flex-lg-row align-items-lg-center justify-content-between gap-3 mb-4">
             <div>
-                <h1 class="bn-titulo">Resumen del Día</h1>
-                <p class="bn-subtitulo">Bienvenido de vuelta. Aquí está el estado actual del restaurante.</p>
+                <h1 class="bn-titulo">Resumen Operativo</h1>
+                <p class="bn-subtitulo">Estado en tiempo real del salón, comandas e inventario.</p>
             </div>
-            <span class="bn-contador align-self-start">
-                <i class="bi bi-calendar3" style="color: var(--acento);"></i>
-                <?= $e($hoyStr) ?>
-            </span>
+
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <?php if ($puedePedidos): ?>
+                    <a href="formulario-pedidos.php" class="bn-btn bn-btn-verde text-decoration-none">
+                        <i class="bi bi-plus-lg"></i> Nuevo Pedido
+                    </a>
+                <?php endif; ?>
+                <?php if ($puedeMesas): ?>
+                    <a href="mesas.php" class="bn-btn text-decoration-none" style="background: var(--blanco, #fff); border: 1px solid var(--borde, #e2ddd3); color: var(--texto, #222);">
+                        <i class="bi bi-grid-3x3-gap"></i> Mesas
+                    </a>
+                <?php endif; ?>
+                <?php if ($esCocina): ?>
+                    <a href="cocina.php" class="bn-btn bn-btn-verde text-decoration-none">
+                        <i class="bi bi-fire"></i> Ir a Cocina
+                    </a>
+                <?php endif; ?>
+                <?php if ($esAdmin): ?>
+                    <a href="formulario-producto.php" class="bn-btn text-decoration-none" style="background: var(--blanco, #fff); border: 1px solid var(--borde, #e2ddd3); color: var(--texto, #222);">
+                        <i class="bi bi-cup-hot"></i> Nuevo Producto
+                    </a>
+                <?php endif; ?>
+                <span class="bn-contador">
+                    <i class="bi bi-calendar3" style="color: var(--acento);"></i>
+                    <?= $e($hoyStr) ?>
+                </span>
+            </div>
         </div>
 
-        <!-- ================= Alerta de espera (HU-04) ================= -->
-        <?php if ($alerta): ?>
-            <div class="bn-alerta d-flex flex-column flex-sm-row align-items-sm-center justify-content-between gap-3 p-3 mb-4" role="alert">
-                <div class="d-flex align-items-start gap-3">
-                    <div class="bn-alerta-icono">
-                        <i class="bi bi-exclamation-triangle-fill"></i>
-                    </div>
-                    <div>
-                        <h2 class="bn-alerta-titulo">Alerta de Atención en Mesas</h2>
-                        <p class="bn-alerta-texto mb-0">
-                            Mesa <?= $e($alerta['mesa']) ?> lleva <strong><?= (int) $alerta['minutos'] ?> min</strong>
-                            sin registrar nuevos pedidos o atención.
-                            Mesero asignado: <strong><?= $e($alerta['mesero']) ?></strong>.
-                        </p>
-                    </div>
-                </div>
-                <a href="mesas.php" class="bn-btn bn-btn-alerta flex-shrink-0 text-decoration-none">Ver Mesa</a>
-            </div>
-        <?php endif; ?>
-
-        <!-- ================= Tarjetas de resumen (HU-03) ================= -->
+        <!-- ================= Tarjetas de resumen operativo ================= -->
         <div class="row g-3 g-xl-4 mb-4">
             <?php foreach ($tarjetas as $t): ?>
                 <div class="col-12 col-sm-6 col-xl-3">
@@ -246,33 +384,37 @@ $e = fn($v) => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
             <?php endforeach; ?>
         </div>
 
-        <!-- ================= Gráfica + últimos pedidos ================= -->
+        <!-- ================= Gráfica de unidades pedidas + columna lateral ================= -->
         <div class="row g-3 g-xl-4">
 
-            <!-- Ventas por hora -->
+            <!-- Ritmo de comandas por hora -->
             <div class="col-12 col-lg-8">
                 <div class="bn-card h-100 p-3 p-md-4">
                     <div class="d-flex align-items-center justify-content-between mb-3">
-                        <h2 class="bn-card-titulo">Ventas por Hora</h2>
-                        <span class="bn-en-vivo"><span class="punto"></span> Datos del día</span>
+                        <h2 class="bn-card-titulo">Unidades Pedidas por Hora</h2>
+                        <span class="bn-en-vivo"><span class="punto"></span> Comandas</span>
                     </div>
                     <div class="bn-grafica">
-                        <canvas id="salesHourlyChart"></canvas>
+                        <canvas id="hourlyOrdersChart"></canvas>
                     </div>
                 </div>
             </div>
 
-            <!-- Últimos pedidos -->
-            <div class="col-12 col-lg-4">
-                <div class="bn-card h-100 p-3 p-md-4 d-flex flex-column">
+            <!-- Últimos pedidos + disponibilidad de productos -->
+            <div class="col-12 col-lg-4 d-flex flex-column gap-4">
+
+                <!-- Últimos pedidos -->
+                <div class="bn-card p-3 p-md-4 d-flex flex-column">
                     <div class="d-flex align-items-center justify-content-between mb-3">
                         <h2 class="bn-card-titulo">Últimos Pedidos</h2>
-                        <a href="pedidos.php" class="enlace-acento">Ver todos</a>
+                        <?php if ($puedePedidos || $esCocina): ?>
+                            <a href="<?= $esCocina ? 'cocina.php' : 'pedidos.php' ?>" class="enlace-acento">Ver todos</a>
+                        <?php endif; ?>
                     </div>
 
                     <div class="d-flex flex-column gap-2">
                         <?php if (empty($ultimosPedidos)): ?>
-                            <p class="text-muted small mb-0 py-3 text-center">No hay pedidos registrados hoy.</p>
+                            <p class="text-muted small mb-0 py-3 text-center">No hay pedidos registrados.</p>
                         <?php else: ?>
                             <?php foreach ($ultimosPedidos as $p): ?>
                                 <div class="bn-pedido-mini d-flex align-items-center justify-content-between gap-2">
@@ -283,18 +425,40 @@ $e = fn($v) => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
                                         </p>
                                     </div>
                                     <span class="bn-estado bn-estado-<?= $e($p['estado']) ?>"><?= $e($p['texto']) ?></span>
-                                    <span class="fw-bold small" style="color: var(--verde);">$<?= number_format((float) $p['total'], 2) ?></span>
                                 </div>
                             <?php endforeach; ?>
                         <?php endif; ?>
                     </div>
+                </div>
 
-                    <?php if ($promedioPrep > 0): ?>
-                        <div class="mt-auto pt-3 text-center small border-top" style="color: var(--texto-suave); border-color: var(--borde) !important;">
-                            Promedio de preparación hoy: <strong><?= (int) $promedioPrep ?> min</strong>
+                <!-- Productos agotados o con stock bajo -->
+                <div class="bn-card p-3 p-md-4 d-flex flex-column">
+                    <div class="d-flex align-items-center justify-content-between mb-3">
+                        <h2 class="bn-card-titulo">Alertas de Stock</h2>
+                        <?php if ($esAdmin): ?>
+                            <a href="menu.php" class="enlace-acento">Ver menú</a>
+                        <?php endif; ?>
+                    </div>
+
+                    <?php if (empty($alertasInventario)): ?>
+                        <p class="text-muted small mb-0 py-2 text-center">Todo el menú cuenta con stock suficiente.</p>
+                    <?php else: ?>
+                        <div class="d-flex flex-column gap-2">
+                            <?php foreach ($alertasInventario as $item):
+                                $stk     = (int) ($item['stock'] ?? 0);
+                                $agotado = ($stk <= 0 || ($item['estado'] ?? '') === 'agotado');
+                            ?>
+                                <div class="d-flex align-items-center justify-content-between gap-2 py-1 border-bottom" style="border-color: var(--borde, #eee) !important;">
+                                    <span class="small fw-medium text-truncate"><?= $e($item['producto'] ?? '') ?></span>
+                                    <span class="badge <?= $agotado ? 'text-bg-danger' : 'text-bg-warning' ?>">
+                                        <?= $agotado ? 'Agotado' : $stk . ' pzas' ?>
+                                    </span>
+                                </div>
+                            <?php endforeach; ?>
                         </div>
                     <?php endif; ?>
                 </div>
+
             </div>
 
         </div>
@@ -304,15 +468,15 @@ $e = fn($v) => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
 <script>
-    const ventas = <?= json_encode($ventasHora, JSON_UNESCAPED_UNICODE) ?>;
+    const actividad = <?= json_encode($actividadHora, JSON_UNESCAPED_UNICODE) ?>;
 
-    new Chart(document.getElementById('salesHourlyChart'), {
+    new Chart(document.getElementById('hourlyOrdersChart'), {
         type: 'line',
         data: {
-            labels: ventas.etiquetas,
+            labels: actividad.etiquetas,
             datasets: [{
-                label: 'Ventas ($ MXN)',
-                data: ventas.valores,
+                label: 'Unidades pedidas',
+                data: actividad.valores,
                 borderColor: '#1f3a2b',
                 backgroundColor: 'rgba(31, 58, 43, 0.08)',
                 fill: true,
@@ -326,8 +490,15 @@ $e = fn($v) => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
             maintainAspectRatio: false,
             plugins: { legend: { display: false } },
             scales: {
-                y: { grid: { color: '#f0ebe1' }, ticks: { font: { size: 11 } } },
-                x: { grid: { display: false }, ticks: { font: { size: 11 } } }
+                y: {
+                    beginAtZero: true,
+                    ticks: { precision: 0, font: { size: 11 } },
+                    grid: { color: '#f0ebe1' }
+                },
+                x: {
+                    grid: { display: false },
+                    ticks: { font: { size: 11 } }
+                }
             }
         }
     });
