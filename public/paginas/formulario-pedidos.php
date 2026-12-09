@@ -87,7 +87,7 @@ try {
         $meseros = array_values(array_filter($meseros, fn($u) => $u['id'] === $idUsuario));
     }
     // El mesero del pedido que se edita siempre debe poder verse aunque ya no esté activo
-    if ($meseroInicial > 0 && !in_array($meseroInicial, array_acolumn($meseros, 'id'), true)) {
+    if ($meseroInicial > 0 && !in_array($meseroInicial, array_column($meseros, 'id'), true)) {
         $meseros[] = ['id' => $meseroInicial, 'nombre' => $modelo->nombreUsuario($meseroInicial) ?? ('Usuario ' . $meseroInicial)];
     }
 
