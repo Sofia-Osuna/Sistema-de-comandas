@@ -99,10 +99,7 @@ unset($_SESSION['login_error']);
                                    placeholder="Ingresa tu correo" autocomplete="email" required>
                         </div>
 
-                        <div class="d-flex justify-content-between align-items-center">
-                            <label for="password" class="etiqueta">Contraseña</label>
-                            <a href="#" class="enlace-acento">¿Olvidaste tu contraseña?</a>
-                        </div>
+                       
                         <div class="campo mb-2">
                             <i class="bi bi-lock"></i>
                             <input type="password" class="form-control" id="password" name="password"
@@ -110,11 +107,6 @@ unset($_SESSION['login_error']);
                             <button type="button" class="btn-ojo" id="verPassword" aria-label="Mostrar contraseña">
                                 <i class="bi bi-eye"></i>
                             </button>
-                        </div>
-
-                        <div class="form-check mb-3">
-                            <input class="form-check-input" type="checkbox" id="recordar" name="recordar">
-                            <label class="form-check-label" for="recordar">Recordar este dispositivo</label>
                         </div>
 
                         <button type="submit" class="btn-login">
@@ -137,8 +129,7 @@ unset($_SESSION['login_error']);
                 </div>
 
                 <p class="pie-login">
-                    © 2025 Beanora Cafetería Artesanal <span>•</span>
-                    <a href="#">Privacidad</a> <span>•</span> <a href="#">Términos</a>
+                    © 2026 Beanora Cafetería Artesanal - IDGS 7A 
                 </p>
 
             </div>
