@@ -5,11 +5,7 @@
  *
  * Las mesas salen de la BD con el procedimiento almacenado listar_mesas (modelos/Mesa.php).
  * Alta y edición (solo admin): formulario-mesas.php  →  acciones/mesa_guardar.php
- *
- * OJO: el botón "Cambiar Estado" de cada tarjeta todavía solo cambia la pantalla (JavaScript);
- * no guarda en la BD. Falta su acción/procedimiento (es de la parte de operación del salón).
- * PENDIENTE (roles): por eso hoy solo se oculta a Cajero; cuando exista el endpoint,
- * debe validar en el servidor que solo Mesero/Admin cambien el estado de la mesa.
+ * Cambio de estado (admin/mesero): acciones/mesa_estado.php
  */
 
 require_once __DIR__ . '/../../includes/auth.php';   // sesión iniciada (si no, manda al login)
@@ -148,15 +144,22 @@ $json_flags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON
     const UMBRAL_ALERTA = <?= (int) $umbralAlerta ?>;
     const ES_ADMIN      = <?= $esAdmin ? 'true' : 'false' ?>;
     const PUEDE_ATENDER = <?= $puedeAtender ? 'true' : 'false' ?>;
+    const CSRF_TOKEN    = <?= json_encode(csrf_token(), $json_flags) ?>;
     const FLASH         = <?= json_encode($flash, $json_flags) ?>;
     let mesas = <?= json_encode($mesas, $json_flags) ?>;
     let filtroActual = 'todas';
 
     const ESTADOS = {
-        libre:   { etiqueta: 'Libre',            clase: 'libre'   },
-        ocupada: { etiqueta: 'Ocupada',          clase: 'ocupada' },
-        cuenta:  { etiqueta: 'Esperando Cta.',   clase: 'cuenta'  },
-        fuera:   { etiqueta: 'Fuera de servicio', clase: 'fuera'  }
+        libre:   { etiqueta: 'Libre',             clase: 'libre'   },
+        ocupada: { etiqueta: 'Ocupada',           clase: 'ocupada' },
+        cuenta:  { etiqueta: 'Esperando Cta.',    clase: 'cuenta'  },
+        fuera:   { etiqueta: 'Fuera de servicio', clase: 'fuera'   }
+    };
+
+    const SIGUIENTE_ESTADO = {
+        libre:   'ocupada',
+        ocupada: 'cuenta',
+        cuenta:  'libre'
     };
 
     const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -194,10 +197,6 @@ $json_flags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON
                         <div class="d-flex justify-content-between mb-1">
                             <span class="bn-mesa-dato"><i class="bi bi-person-badge"></i> Mesero:</span>
                             <span class="fw-medium">${esc(abreviar(m.mesero))}</span>
-                        </div>
-                        <div class="d-flex justify-content-between">
-                            <span class="bn-mesa-dato"><i class="bi bi-clock"></i> Tiempo:</span>
-                            <span class="bn-espera ${enAlerta ? 'alerta' : ''}">${fuera ? '—' : esc(m.minutos) + ' min'}${enAlerta ? ' <i class="bi bi-exclamation-triangle-fill"></i>' : ''}</span>
                         </div>
                     </div>
 
@@ -237,23 +236,47 @@ $json_flags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON
         renderMesas();
     });
 
-    /* ---------- Cambiar estado (libre -> ocupada -> cuenta -> libre) ----------
-       SOLO visual por ahora: no se guarda en la BD (ver nota al inicio del archivo). */
-    document.getElementById('gridMesas').addEventListener('click', e => {
+    /* ---------- Cambiar estado (libre -> ocupada -> cuenta -> libre) ---------- */
+    document.getElementById('gridMesas').addEventListener('click', async e => {
         const btn = e.target.closest('[data-cambiar]');
         if (!btn) return;
         const mesa = mesas.find(m => m.id === Number(btn.dataset.cambiar));
         if (!mesa || mesa.estado === 'fuera') return;
 
-        if (mesa.estado === 'libre') {
-            mesa.estado = 'ocupada'; mesa.minutos = 2;
-        } else if (mesa.estado === 'ocupada') {
-            mesa.estado = 'cuenta';
-        } else {
-            mesa.estado = 'libre'; mesa.minutos = 0;
+        const nuevoEstado = SIGUIENTE_ESTADO[mesa.estado];
+        if (!nuevoEstado) return;
+
+        btn.disabled = true;
+        try {
+            const res = await fetch('../acciones/mesa_estado.php', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    csrf_token: CSRF_TOKEN,
+                    id: mesa.id,
+                    estado: nuevoEstado
+                })
+            });
+            const data = await res.json().catch(() => ({ ok: false, mensaje: 'Respuesta no válida del servidor.' }));
+
+            if (!res.ok || !data.ok) {
+                avisar(data.mensaje || 'No se pudo actualizar el estado de la mesa.', 'aviso');
+                btn.disabled = false;
+                return;
+            }
+
+            mesa.estado = data.estado || nuevoEstado;
+            mesa.minutos = typeof data.minutos === 'number'
+                ? data.minutos
+                : (mesa.estado === 'ocupada' ? 1 : (mesa.estado === 'libre' ? 0 : mesa.minutos));
+            if (data.mesero) mesa.mesero = data.mesero;
+
+            renderMesas();
+            avisar(`Mesa ${mesa.codigo} actualizada a ${ESTADOS[mesa.estado].etiqueta.toUpperCase()}`);
+        } catch (_) {
+            avisar('No se pudo conectar con el servidor.', 'aviso');
+            btn.disabled = false;
         }
-        renderMesas();
-        avisar(`Mesa ${mesa.codigo} actualizada a ${ESTADOS[mesa.estado].etiqueta.toUpperCase()}`);
     });
 
     /* ---------- Avisos ---------- */

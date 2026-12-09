@@ -36,6 +36,7 @@ function guardarImagen(array $archivo, ?string &$error): ?string
         return null;
     }
     if ($codigo !== UPLOAD_ERR_OK || !is_uploaded_file($archivo['tmp_name'])) {
+        error_log('[DEBUG IMG] fallo upload codigo=' . $codigo . ' tmp_name=' . ($archivo['tmp_name'] ?? ''));
         $error = 'No se pudo subir la imagen. Intenta de nuevo.';
         return null;
     }
@@ -47,13 +48,30 @@ function guardarImagen(array $archivo, ?string &$error): ?string
     // El tipo se detecta por el CONTENIDO del archivo, no por el nombre ni por el tipo que manda el navegador
     $mime = (new finfo(FILEINFO_MIME_TYPE))->file($archivo['tmp_name']);
     if (!isset(TIPOS_IMG[$mime]) || @getimagesize($archivo['tmp_name']) === false) {
+        error_log('[DEBUG IMG] mime/getimagesize rechazado mime=' . var_export($mime, true));
         $error = 'Formato no permitido. Usa JPG, PNG o WEBP.';
+        return null;
+    }
+
+    // Crear carpeta si no existe y comprobar permisos de escritura
+    if (!is_dir(DIR_IMAGENES) && !mkdir(DIR_IMAGENES, 0775, true) && !is_dir(DIR_IMAGENES)) {
+        error_log('[DEBUG IMG] no se pudo crear dir=' . DIR_IMAGENES);
+        $error = 'No se pudo preparar la carpeta para guardar la imagen en el servidor.';
+        return null;
+    }
+
+    if (!is_writable(DIR_IMAGENES)) {
+        error_log('[DEBUG IMG] sin escritura en dir=' . DIR_IMAGENES . ' realpath=' . var_export(realpath(DIR_IMAGENES), true));
+        $error = 'La carpeta de imágenes no tiene permisos de escritura en el servidor.';
         return null;
     }
 
     // Nombre aleatorio: se ignora por completo el nombre que mandó el usuario
     $nombre = bin2hex(random_bytes(16)) . '.' . TIPOS_IMG[$mime];
-    if (!move_uploaded_file($archivo['tmp_name'], DIR_IMAGENES . $nombre)) {
+    $destino = DIR_IMAGENES . $nombre;
+
+    if (!move_uploaded_file($archivo['tmp_name'], $destino)) {
+        error_log('[DEBUG IMG] move_uploaded_file fallo tmp=' . $archivo['tmp_name'] . ' destino=' . $destino . ' exists=' . (file_exists($destino) ? '1' : '0'));
         $error = 'No se pudo guardar la imagen en el servidor.';
         return null;
     }
@@ -210,7 +228,7 @@ try {
     irA('../paginas/menu.php');
 
 } catch (Throwable $e) {
-    error_log('[Beanora] producto_guardar: ' . $e->getMessage());
+    error_log('[Beanora] producto_guardar: ' . $e->getMessage() . ' en ' . $e->getFile() . ':' . $e->getLine());
     $_SESSION['producto_form'] = [
         'id' => $id, 'errores' => [], 'old' => [],
         'general' => 'Ocurrió un error al guardar el producto. Intenta de nuevo.',

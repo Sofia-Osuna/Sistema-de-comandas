@@ -63,7 +63,6 @@ $json_flags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON
         <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-end gap-3 mb-4">
             <div>
                 <h2 class="bn-titulo">Monitor General de Pedidos</h2>
-                <p class="bn-subtitulo">Supervisión en tiempo real entre el salón y la cocina</p>
             </div>
             <div class="d-flex flex-column flex-sm-row align-items-sm-center gap-3 align-self-start align-self-md-auto">
                 <span class="bn-en-vivo"><span class="punto"></span> En vivo · actualizado <strong id="horaActualizacion">--:--:--</strong></span>

@@ -87,7 +87,7 @@ try {
         $meseros = array_values(array_filter($meseros, fn($u) => $u['id'] === $idUsuario));
     }
     // El mesero del pedido que se edita siempre debe poder verse aunque ya no esté activo
-    if ($meseroInicial > 0 && !in_array($meseroInicial, array_column($meseros, 'id'), true)) {
+    if ($meseroInicial > 0 && !in_array($meseroInicial, array_acolumn($meseros, 'id'), true)) {
         $meseros[] = ['id' => $meseroInicial, 'nombre' => $modelo->nombreUsuario($meseroInicial) ?? ('Usuario ' . $meseroInicial)];
     }
 
@@ -102,6 +102,14 @@ $totalBloqueadas = array_sum(array_map(fn($b) => $b['precio'] * $b['cantidad'], 
 $titulo = $esEdicion ? 'Editar Pedido' : 'Nuevo Pedido';
 
 $etiquetaEstado = ['libre' => 'Libre', 'ocupada' => 'Ocupada', 'esperando_cuenta' => 'Esperando cuenta'];
+
+$mesasDisponibles = array_values(array_filter($mesas, function ($m) use ($esEdicion, $mesaInicial) {
+    $activa = (string) ($m['estatus'] ?? '') === '1';
+    $libre  = (string) ($m['estado'] ?? '') === 'libre';
+    $esMesaActualEdicion = $esEdicion && (int) ($m['id'] ?? 0) === $mesaInicial;
+    return $activa && ($libre || $esMesaActualEdicion);
+}));
+$hayMesasDisponibles = count($mesasDisponibles) > 0;
 ?>
 <!DOCTYPE html>
 <html lang="es">
@@ -155,22 +163,30 @@ $etiquetaEstado = ['libre' => 'Libre', 'ocupada' => 'Ocupada', 'esperando_cuenta
                                 <h2 class="form-seccion-titulo">Mesa y mesero</h2>
                                 <div class="row g-3">
                                     <div class="col-12 col-sm-6">
-                                        <label for="mesa" class="form-etiqueta">Mesa</label>
-                                        <select id="mesa" class="form-select form-control" required>
-                                            <option value="">Selecciona una mesa</option>
-                                            <?php foreach ($mesas as $m):
-                                                $libre = $m['estatus'] === '1' && (in_array($m['estado'], ['libre', 'ocupada'], true) || ($esEdicion && $m['id'] === $mesaInicial));
-                                                $motivo = $m['estatus'] === '0' ? 'Fuera de servicio' : $etiquetaEstado[$m['estado']];
-                                            ?>
-                                                <option value="<?= (int) $m['id'] ?>"
-                                                        <?= $libre ? '' : 'disabled' ?>
-                                                        <?= $mesaInicial === $m['id'] && $libre ? 'selected' : '' ?>>
-                                                    <?= htmlspecialchars($m['cod']) ?> · <?= $motivo ?>
-                                                </option>
-                                            <?php endforeach; ?>
-                                        </select>
-                                        <div class="invalid-feedback">Selecciona la mesa.</div>
-                                    </div>
+    <label for="mesa" class="form-etiqueta">Mesa</label>
+    <?php if ($hayMesasDisponibles): ?>
+        <select id="mesa" class="form-select form-control" required>
+            <option value="">Selecciona una mesa</option>
+            <?php foreach ($mesasDisponibles as $m):
+                $idMesa = (int) $m['id'];
+                $esActual = $esEdicion && $idMesa === $mesaInicial;
+                $textoEstado = ($idMesa === $mesaInicial && $m['estado'] !== 'libre')
+                    ? 'Actual (' . ($etiquetaEstado[$m['estado']] ?? $m['estado']) . ')'
+                    : 'Disponible';
+            ?>
+                <option value="<?= $idMesa ?>" <?= ($mesaInicial === $idMesa || $esActual) ? 'selected' : '' ?>>
+                    <?= htmlspecialchars((string) $m['cod'], ENT_QUOTES, 'UTF-8') ?> · <?= htmlspecialchars($textoEstado, ENT_QUOTES, 'UTF-8') ?>
+                </option>
+            <?php endforeach; ?>
+        </select>
+        <div class="invalid-feedback">Selecciona la mesa.</div>
+    <?php else: ?>
+        <select id="mesa" class="form-select form-control" disabled required>
+            <option value="">Sin mesas disponibles en el momento</option>
+        </select>
+        <div class="form-text text-warning">Sin mesas disponibles en el momento.</div>
+    <?php endif; ?>
+</div>
                                     <div class="col-12 col-sm-6">
                                         <label for="mesero" class="form-etiqueta">Mesero</label>
                                         <select id="mesero" class="form-select form-control" required>

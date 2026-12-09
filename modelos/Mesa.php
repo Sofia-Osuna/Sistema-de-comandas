@@ -60,4 +60,24 @@ class Mesa extends ModeloSP
         self::ejecutar('CALL editar_mesa(?, ?, ?, ?, ?)', [$id, $cod, $fkMesero, (string) $actual['estado'], $estatus]);
         return true;
     }
+
+    public static function cambiarEstado(int $id, string $nuevoEstado): bool
+    {
+        if (!in_array($nuevoEstado, self::ESTADOS, true)) {
+            return false;
+        }
+        $actual = self::obtener($id);
+        if ($actual === null || (string) ($actual['estatus'] ?? '') !== '1') {
+            return false;
+        }
+        $fkMesero = isset($actual['fk_mesero']) && $actual['fk_mesero'] !== null ? (int) $actual['fk_mesero'] : null;
+        self::ejecutar('CALL editar_mesa(?, ?, ?, ?, ?)', [
+            $id,
+            (string) $actual['cod_mesa'],
+            $fkMesero,
+            $nuevoEstado,
+            (string) $actual['estatus'],
+        ]);
+        return true;
+    }
 }
